@@ -798,11 +798,37 @@ def patch_sepolicy_4_14(base):
     s = s.replace("old_pol->policydb", "(*ksu_4_14_live_db)")
 
     # the android_netlink_* config fixups need 5.4+
-    s = s.replace(
-        "#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)\n"
-        "    // https://android.googlesource.com/kernel/common/",
-        "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)\n"
-        "    // https://android.googlesource.com/kernel/common/", 1)
+    marker = "android-review.googlesource.com/c/kernel/common/+/3009995"
+    pos = s.find(marker)
+    if pos > 0:
+        guard = "#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)"
+        gpos = s.rfind(guard, 0, pos)
+        if gpos > 0:
+            s = (s[:gpos]
+                 + "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)"
+                 + s[gpos + len(guard):])
+            print("sepolicy.c: android_netlink config fixup gated to >= 5.4")
+        else:
+            print("sepolicy.c: netlink guard anchor missing")
+    else:
+        print("sepolicy.c: netlink marker missing")
+
+    # 4.14 avtab keeps its slots in a flex_array
+    avtab_pairs = [
+        ("        for (n = db->te_avtab.htable[i]; n; prev = n, n = n->next) {",
+         "        for (n = flex_array_get_ptr(db->te_avtab.htable, i); n; prev = n, n = n->next) {"),
+        ("                db->te_avtab.htable[i] = n->next;",
+         "                {\n"
+         "                    struct avtab_node *next_node = n->next;\n"
+         "                    flex_array_put_ptr(db->te_avtab.htable, i, next_node, GFP_ATOMIC);\n"
+         "                }"),
+        ("            removed.htable[0] = n;",
+         "            flex_array_put_ptr(removed.htable, 0, n, GFP_ATOMIC);"),
+    ]
+    for old, new in avtab_pairs:
+        if old not in s:
+            print("sepolicy.c: avtab pattern not found:", old.strip()[:50])
+        s = s.replace(old, new, 1)
 
     flex_pairs = [
         ("    struct ebitmap *new_type_attr_map_array =\n"
