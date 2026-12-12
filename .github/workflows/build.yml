@@ -304,8 +304,7 @@ jobs:
           printf 'CONFIG_LOCALVERSION="-B站by吴风数码"\n' >> ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
           echo 'CONFIG_LOCALVERSION_AUTO=n' >> ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
           rm -rf .git
-          sed -i 's|^[ \t]*echo "\$res"$|\techo ""|' scripts/setlocalversion || true
-          grep -n 'echo "\$res"' scripts/setlocalversion && echo "WARN: setlocalversion not neutralized" || echo "setlocalversion neutralized"
+          tail -n 5 ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
           head -n 5 Makefile
 
       - name: Set Pack Method and KernelSU and SUSFS
@@ -360,6 +359,10 @@ jobs:
                 rm -rf *KernelSU* && rm -rf drivers/kernelsu
                 git clone ${{ env.KERNELSU_SOURCE }} -b ${{ env.KERNELSU_BRANCH }} ${{ env.KERNELSU_NAME }}
                 ln -sf ../${{ env.KERNELSU_NAME }}/kernel drivers/kernelsu
+                grep -q "kernelsu" drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> drivers/Makefile
+                grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
+                tail -n 3 drivers/Makefile
+                grep -n "kernelsu" drivers/Kconfig
                 echo "KernelSU git done."
             fi
           else
@@ -739,6 +742,17 @@ jobs:
           if grep -q "Error 2" "error.log"; then
             false
           fi
+
+      - name: Verify Kernel Symbols
+        shell: bash
+        run: |
+          cd $GITHUB_WORKSPACE/device_kernel
+          echo "--- key configs ---"
+          grep -E "^CONFIG_(KSU|KSU_SUSFS|KPM|KALLSYMS|LOCALVERSION)" out/.config | sort -u | head -30
+          echo "--- key symbols ---"
+          nm out/vmlinux 2>/dev/null | grep -E " (susfs_is_current_ksu_domain|ksu_handle_execveat|ksu_handle_stat|path_umount|may_mount|susfs_sus_ino_for_filldir64)$" | head -20
+          echo "--- banner ---"
+          strings out/vmlinux | grep -m1 "^Linux version"
 
       - name: Analyze compile error
         if: ${{ failure() && env.BUILD_DEBUGGER == 'true' }}
