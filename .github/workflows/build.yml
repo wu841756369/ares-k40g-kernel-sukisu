@@ -748,7 +748,7 @@ jobs:
           echo "--- key symbols ---"
           nm out/vmlinux 2>/dev/null | grep -E " (susfs_is_current_ksu_domain|ksu_handle_execveat|ksu_handle_stat|path_umount|may_mount|susfs_sus_ino_for_filldir64)$" | head -20
           echo "--- banner ---"
-          strings out/vmlinux | grep -m1 "^Linux version"
+          strings out/vmlinux | grep -a -m1 "^Linux version" || true
 
       - name: Analyze compile error
         if: ${{ failure() && env.BUILD_DEBUGGER == 'true' }}
