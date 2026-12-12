@@ -516,6 +516,46 @@ def patch_app_profile(base):
     print("app_profile.c: filter_count reset dropped for 4.14")
 
 
+def patch_cpu_spoof(base):
+    """4.14: no <vdso/datapage.h>, no vdso_clock_mode; drop vDSO spoofing."""
+    p = os.path.join(base, "extension", "cpu_spoof.c")
+    if not os.path.exists(p):
+        print("cpu_spoof.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_CPU_SPOOF_4_14" in s:
+        print("cpu_spoof.c: already patched")
+        return
+    inc_old = "#include <vdso/datapage.h>\n#include <vdso/clocksource.h>\n"
+    inc_new = ("/* KSU_CPU_SPOOF_4_14: vdso/datapage.h does not exist before 5.10 */\n"
+               "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n"
+               "#include <vdso/datapage.h>\n"
+               "#include <vdso/clocksource.h>\n"
+               "#endif\n")
+    if inc_old in s:
+        s = s.replace(inc_old, inc_new, 1)
+    else:
+        s = s.replace("#include <vdso/datapage.h>", inc_new + "#include <vdso/datapage.h>", 1)
+
+    i1 = s.find("#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)")
+    caps = s.find("unsigned long *caps =")
+    i2 = s.rfind("                {\n", i1, caps)
+    if i1 < 0 or caps < 0 or i2 < 0:
+        print("cpu_spoof.c: vDSO block anchors missing, includes only")
+    else:
+        head = s[:i1]
+        body = s[i1:i2]
+        tail = s[i2:]
+        guard = ("#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n"
+                 + body +
+                 "#else\n"
+                 "                pr_info(\"ksu: vDSO clock_mode spoof skipped on 4.14\\n\");\n"
+                 "#endif\n\n")
+        s = head + guard + tail
+    open(p, "w", encoding="utf-8").write(s)
+    print("cpu_spoof.c: vDSO spoof gated to >= 5.10")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
@@ -523,7 +563,7 @@ def main():
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
                patch_kvcalloc, patch_nofault_apis, patch_lsm_hook,
                patch_file_wrapper, patch_seccomp_cache, patch_pkg_observer,
-               patch_su_mount_ns, patch_app_profile, ensure_shims,
+               patch_su_mount_ns, patch_app_profile, patch_cpu_spoof, ensure_shims,
                install_compat_header):
         try:
             fn(base)
