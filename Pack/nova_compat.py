@@ -355,13 +355,38 @@ def patch_file_wrapper(base):
     print("file_wrapper.c: wrapped in >=4.20 guard with 4.14 stubs")
 
 
+def patch_seccomp_cache(base):
+    """SECCOMP_ARCH_NATIVE_NR exists only with CONFIG_SECCOMP_CACHE_DEBUG (4.19+)."""
+    p = os.path.join(base, "infra", "seccomp_cache.c")
+    if not os.path.exists(p):
+        print("seccomp_cache.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_SECCOMP_CACHE_4_14_GUARD" in s:
+        print("seccomp_cache.c: already guarded")
+        return
+    marker = "#include <linux/version.h>"
+    guard = (marker + "\n"
+             "/* KSU_SECCOMP_CACHE_4_14_GUARD: no action cache before 4.19 */\n"
+             "#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)\n")
+    s = s.replace(marker, guard, 1)
+    s += ("\n#else /* 4.14: struct seccomp_filter has no action cache */\n"
+          "void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr)\n"
+          "{\n}\n"
+          "void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)\n"
+          "{\n}\n"
+          "#endif\n")
+    open(p, "w", encoding="utf-8").write(s)
+    print("seccomp_cache.c: guarded with 4.14 no-op stubs")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
                patch_kvcalloc, patch_nofault_apis, patch_lsm_hook,
-               patch_file_wrapper, ensure_shims):
+               patch_file_wrapper, patch_seccomp_cache, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
