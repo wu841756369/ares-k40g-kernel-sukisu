@@ -69,11 +69,61 @@ def patch_module_import_ns(base):
     open(p, "w", encoding="utf-8").write("".join(out))
 
 
+SHIMS = {
+    "linux/pgtable.h": (
+        "/* 4.14 shim: no include/linux/pgtable.h yet */\n"
+        "#ifndef __LINUX_PGTABLE_SHIM_4_14\n"
+        "#define __LINUX_PGTABLE_SHIM_4_14\n"
+        "#include <asm/pgtable.h>\n"
+        "#include <asm-generic/pgtable.h>\n"
+        "#endif\n"
+    ),
+    "linux/minmax.h": (
+        "/* 4.14 shim: min/max/clamp live in linux/kernel.h */\n"
+        "#ifndef __LINUX_MINMAX_SHIM_4_14\n"
+        "#define __LINUX_MINMAX_SHIM_4_14\n"
+        "#include <linux/kernel.h>\n"
+        "#endif\n"
+    ),
+    "linux/hex.h": (
+        "/* 4.14 shim: hex helpers declared in linux/kernel.h */\n"
+        "#ifndef __LINUX_HEX_SHIM_4_14\n"
+        "#define __LINUX_HEX_SHIM_4_14\n"
+        "#include <linux/kernel.h>\n"
+        "#endif\n"
+    ),
+}
+
+
+def find_kernel_root(base):
+    d = os.path.abspath(base)
+    while d and d != os.path.dirname(d):
+        if os.path.isdir(os.path.join(d, "include", "linux")):
+            return d
+        d = os.path.dirname(d)
+    return None
+
+
+def ensure_shims(base):
+    root = find_kernel_root(base)
+    if not root:
+        print("shims: kernel root not found, skip")
+        return
+    for rel, body in SHIMS.items():
+        dst = os.path.join(root, rel)
+        if os.path.exists(dst):
+            print("shim exists:", rel)
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        open(dst, "w", encoding="utf-8").write(body)
+        print("shim created:", rel)
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
-    for fn in (patch_syscall_header, patch_module_import_ns):
+    for fn in (patch_syscall_header, patch_module_import_ns, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
