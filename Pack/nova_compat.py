@@ -203,6 +203,7 @@ REWRITES = [
     ("copy_to_kernel_nofault(", "probe_kernel_write("),
     ("copy_from_kernel_nofault(", "probe_kernel_read("),
     ("strncpy_from_user_nofault(", "strncpy_from_unsafe("),
+    ("__flush_icache_range(", "flush_icache_range("),
 ]
 
 UNTAGGED_MARK = "KSU_UNTAGGED_ADDR_4_14"
