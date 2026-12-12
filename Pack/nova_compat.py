@@ -202,6 +202,8 @@ def patch_kvcalloc(base):
 REWRITES = [
     ("copy_to_kernel_nofault(", "probe_kernel_write("),
     ("copy_from_kernel_nofault(", "probe_kernel_read("),
+    ("copy_from_user_nofault(", "__copy_from_user("),
+    ("copy_to_user_nofault(", "__copy_to_user("),
     ("strncpy_from_user_nofault(", "strncpy_from_unsafe("),
     ("__flush_icache_range(", "flush_icache_range("),
     ("#include <uapi/linux/mount.h>", "#include <linux/mount.h>"),
@@ -556,6 +558,365 @@ def patch_cpu_spoof(base):
     print("cpu_spoof.c: vDSO spoof gated to >= 5.10")
 
 
+SELINUX_POLICY_STRUCT = """
+/* KSU_SEPOLICY_4_14: struct selinux_policy only exists from 5.7 on */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
+#include <linux/version.h>
+#include "ss/sidtab.h"
+struct selinux_policy {
+    struct policydb policydb;
+    struct sidtab *sidtab;
+    u32 latest_granting;
+};
+#endif
+"""
+
+
+def patch_selinux_policy_struct(base):
+    p = os.path.join(base, "selinux", "sepolicy.h")
+    if not os.path.exists(p):
+        print("sepolicy.h: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_SEPOLICY_4_14" in s:
+        print("sepolicy.h: already patched")
+        return
+    idx = s.rfind("#endif")
+    if idx < 0:
+        s = s.rstrip() + "\n" + SELINUX_POLICY_STRUCT
+    else:
+        s = s[:idx] + SELINUX_POLICY_STRUCT + "\n" + s[idx:]
+    open(p, "w", encoding="utf-8").write(s)
+    print("sepolicy.h: struct selinux_policy defined for < 5.7")
+
+
+RULES_HELPERS = """
+/* KSU_RULES_4_14: 4.14 keeps a single global policydb inside selinux_state.ss */
+#include <linux/mutex.h>
+#include <linux/rcupdate.h>
+
+DEFINE_MUTEX(ksu_4_14_policy_mutex);
+static struct selinux_policy ksu_4_14_shell;
+
+struct selinux_policy *ksu_4_14_old_policy(void)
+{
+    return &ksu_4_14_shell;
+}
+
+void ksu_4_14_destroy_old(struct selinux_policy *old_pol)
+{
+    (void)old_pol;
+}
+
+void ksu_4_14_commit_policy(struct selinux_policy *pol)
+{
+    struct policydb *live;
+    struct policydb old;
+
+    if (!pol || !selinux_state.ss)
+        return;
+    live = &selinux_state.ss->policydb;
+    old = *live;
+    *live = pol->policydb;
+    memset(&pol->policydb, 0, sizeof(pol->policydb));
+    ksu_4_14_shell.latest_granting = pol->latest_granting;
+    synchronize_rcu();
+    policydb_destroy(&old);
+}
+
+"""
+
+
+def patch_rules_4_14(base):
+    p = os.path.join(base, "selinux", "rules.c")
+    if not os.path.exists(p):
+        print("selinux/rules.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_RULES_4_14" in s:
+        print("selinux/rules.c: already patched")
+        return
+    anchor = "struct selinux_policy *backup_sepolicy;"
+    if anchor not in s:
+        print("selinux/rules.c: anchor missing, skip")
+        return
+    s = s.replace(anchor, RULES_HELPERS + anchor, 1)
+    pairs = [
+        ("mutex_lock(&selinux_state.policy_mutex);", "mutex_lock(&ksu_4_14_policy_mutex);"),
+        ("mutex_unlock(&selinux_state.policy_mutex);", "mutex_unlock(&ksu_4_14_policy_mutex);"),
+        ("old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));",
+         "old_pol = ksu_4_14_old_policy();"),
+        ("rcu_assign_pointer(selinux_state.policy, pol);", "ksu_4_14_commit_policy(pol);"),
+        ("ksu_destroy_sepolicy(old_pol);", "ksu_4_14_destroy_old(old_pol);"),
+    ]
+    for old, new in pairs:
+        if old not in s:
+            print("rules.c: pattern not found:", old[:48])
+        s = s.replace(old, new)
+    open(p, "w", encoding="utf-8").write(s)
+    print("selinux/rules.c: rewritten for 4.14 in-place policy edits")
+
+
+SEPOLICY_HELPERS = """
+/* KSU_SEPOLICY_4_14 */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
+#include <linux/flex_array.h>
+#include "security.h"
+#define ksu_4_14_live_db (&selinux_state.ss->policydb)
+
+static struct flex_array *ksu_4_14_grow_flex_array(struct flex_array *old, int elem_size,
+                                                   unsigned int new_total, bool pointers)
+{
+    struct flex_array *n;
+    unsigned int i;
+
+    n = flex_array_alloc(elem_size, new_total, GFP_KERNEL);
+    if (!n)
+        return NULL;
+    if (flex_array_prealloc(n, 0, new_total, GFP_KERNEL)) {
+        flex_array_free(n);
+        return NULL;
+    }
+    if (old) {
+        for (i = 0; i < old->total_nr_elements && i < new_total; i++) {
+            if (pointers) {
+                void *ptr = flex_array_get_ptr(old, i);
+                if (ptr)
+                    flex_array_put_ptr(n, i, ptr, GFP_KERNEL);
+            } else {
+                void *elem = flex_array_get(old, i);
+                if (elem)
+                    flex_array_put(n, i, elem, GFP_KERNEL);
+            }
+        }
+        flex_array_free(old);
+    }
+    return n;
+}
+#endif
+"""
+
+FILENAME_TRANS_4_14 = '''static bool add_filename_trans(struct policydb *db, const char *s, const char *t, const char *c, const char *d,
+                               const char *o)
+{
+    struct type_datum *src, *tgt, *def;
+    struct class_datum *cls;
+    struct filename_trans key;
+    struct filename_trans *new_key;
+    struct filename_trans_datum *trans;
+    int rc;
+
+    src = symtab_search(&db->p_types, s);
+    if (src == NULL) {
+        pr_warn("source type %s does not exist\\n", s);
+        return false;
+    }
+    tgt = symtab_search(&db->p_types, t);
+    if (tgt == NULL) {
+        pr_warn("target type %s does not exist\\n", t);
+        return false;
+    }
+    cls = symtab_search(&db->p_classes, c);
+    if (cls == NULL) {
+        pr_warn("class %s does not exist\\n", c);
+        return false;
+    }
+    def = symtab_search(&db->p_types, d);
+    if (def == NULL) {
+        pr_warn("default type %s does not exist\\n", d);
+        return false;
+    }
+
+    /* KSU_SEPOLICY_4_14: 4.14 keys filename_trans on stype, datum has only otype */
+    key.stype = src->value;
+    key.ttype = tgt->value;
+    key.tclass = cls->value;
+    key.name = o;
+
+    trans = hashtab_search(db->filename_trans, &key);
+    if (trans) {
+        trans->otype = def->value;
+        return true;
+    }
+
+    new_key = kzalloc(sizeof(*new_key), GFP_KERNEL);
+    if (!new_key) {
+        pr_err("add_filename_trans: alloc filename_trans_key failed\\n");
+        return false;
+    }
+    *new_key = key;
+    new_key->name = kstrdup(o, GFP_KERNEL);
+    if (!new_key->name) {
+        pr_err("add_filename_trans: kstrdup name failed\\n");
+        kfree(new_key);
+        return false;
+    }
+
+    trans = kzalloc(sizeof(*trans), GFP_KERNEL);
+    if (!trans) {
+        pr_err("add_filename_trans: alloc filename_trans_datum failed\\n");
+        kfree((void *)new_key->name);
+        kfree(new_key);
+        return false;
+    }
+    trans->otype = def->value;
+
+    rc = hashtab_insert(db->filename_trans, new_key, trans);
+    if (rc) {
+        pr_err("add_filename_trans: hashtab_insert failed: %d\\n", rc);
+        kfree((void *)new_key->name);
+        kfree(new_key);
+        kfree(trans);
+        return false;
+    }
+
+    ebitmap_set_bit(&db->filename_trans_ttypes, tgt->value, 1);
+    return true;
+}
+
+'''
+
+
+def patch_sepolicy_4_14(base):
+    p = os.path.join(base, "selinux", "sepolicy.c")
+    if not os.path.exists(p):
+        print("selinux/sepolicy.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_SEPOLICY_4_14" in s:
+        print("selinux/sepolicy.c: already patched")
+        return
+
+    anchor = '#define KSU_SUPPORT_ADD_TYPE'
+    if anchor in s:
+        s = s.replace(anchor, SEPOLICY_HELPERS + "\n" + anchor, 1)
+    else:
+        s = SEPOLICY_HELPERS + s
+        print("sepolicy.c: helper anchored at file head")
+
+    # ksu_dup_sepolicy() must serialize the live 4.14 policydb
+    s = s.replace("old_pol->policydb", "(*ksu_4_14_live_db)")
+
+    # the android_netlink_* config fixups need 5.4+
+    s = s.replace(
+        "#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)\n"
+        "    // https://android.googlesource.com/kernel/common/",
+        "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)\n"
+        "    // https://android.googlesource.com/kernel/common/", 1)
+
+    flex_pairs = [
+        ("    struct ebitmap *new_type_attr_map_array =\n"
+         "        ksu_kvrealloc(db->type_attr_map_array, value * sizeof(struct ebitmap), (value - 1) * sizeof(struct ebitmap));",
+         "    struct flex_array *new_type_attr_map_array =\n"
+         "        ksu_4_14_grow_flex_array(db->type_attr_map_array, sizeof(struct ebitmap), value, false);"),
+        ("    struct type_datum **new_type_val_to_struct = ksu_kvrealloc(\n"
+         "        db->type_val_to_struct, sizeof(*db->type_val_to_struct) * value, sizeof(*db->type_val_to_struct) * (value - 1));",
+         "    struct flex_array *new_type_val_to_struct =\n"
+         "        ksu_4_14_grow_flex_array(db->type_val_to_struct_array, sizeof(struct type_datum *), value, true);"),
+        ("    char **new_val_to_name_types =\n"
+         "        ksu_kvrealloc(db->sym_val_to_name[SYM_TYPES], sizeof(char *) * value, sizeof(char *) * (value - 1));",
+         "    struct flex_array *new_val_to_name_types =\n"
+         "        ksu_4_14_grow_flex_array(db->sym_val_to_name[SYM_TYPES], sizeof(char *), value, true);"),
+        ("    db->type_attr_map_array = new_type_attr_map_array;\n"
+         "    ebitmap_init(&db->type_attr_map_array[value - 1]);\n"
+         "    ebitmap_set_bit(&db->type_attr_map_array[value - 1], value - 1, 1);\n"
+         "\n"
+         "    db->type_val_to_struct = new_type_val_to_struct;\n"
+         "    db->type_val_to_struct[value - 1] = type;\n"
+         "\n"
+         "    db->sym_val_to_name[SYM_TYPES] = new_val_to_name_types;\n"
+         "    db->sym_val_to_name[SYM_TYPES][value - 1] = key;",
+         "    db->type_attr_map_array = new_type_attr_map_array;\n"
+         "    {\n"
+         "        struct ebitmap *e = flex_array_get_ptr(db->type_attr_map_array, value - 1);\n"
+         "        if (!e) {\n"
+         "            pr_err(\"add_type: type_attr_map slot missing\\n\");\n"
+         "            return false;\n"
+         "        }\n"
+         "        ebitmap_init(e);\n"
+         "        ebitmap_set_bit(e, value - 1, 1);\n"
+         "    }\n"
+         "\n"
+         "    db->type_val_to_struct_array = new_type_val_to_struct;\n"
+         "    flex_array_put_ptr(db->type_val_to_struct_array, value - 1, type, GFP_KERNEL);\n"
+         "\n"
+         "    db->sym_val_to_name[SYM_TYPES] = new_val_to_name_types;\n"
+         "    flex_array_put_ptr(db->sym_val_to_name[SYM_TYPES], value - 1, key, GFP_KERNEL);"),
+        ("    struct ebitmap *sattr = &db->type_attr_map_array[type->value - 1];",
+         "    struct ebitmap *sattr = flex_array_get_ptr(db->type_attr_map_array, type->value - 1);"),
+    ]
+    for old, new in flex_pairs:
+        if old not in s:
+            print("sepolicy.c: flex pattern not found:", old[:60].replace("\n", " "))
+        s = s.replace(old, new, 1)
+
+    m = re.search(r"static bool add_filename_trans\([^)]*\)\s*\n\{", s)
+    start = m.start() if m else -1
+    end = s.find("static bool add_genfscon(", start) if start > 0 else -1
+    if start > 0 and end > start:
+        s = s[:start] + FILENAME_TRANS_4_14 + s[end:]
+        print("sepolicy.c: add_filename_trans rewritten for 4.14")
+    else:
+        print("sepolicy.c: add_filename_trans anchors missing")
+
+    open(p, "w", encoding="utf-8").write(s)
+    print("selinux/sepolicy.c: 4.14 policydb (flex_array) compat applied")
+
+
+SELINUX_HIDE_STUB = """#include <linux/version.h>
+#include <linux/init.h>
+#include <linux/kernel.h>
+
+/* KSU_SELINUX_HIDE_4_14: upstream needs 5.7+ policy internals (struct selinux_policy) */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
+
+void ksu_selinux_hide_handle_second_stage()
+{
+}
+
+void ksu_selinux_hide_handle_post_fs_data()
+{
+}
+
+void __init ksu_selinux_hide_init()
+{
+    pr_info("selinux_hide: not supported on this kernel\\n");
+}
+
+void __exit ksu_selinux_hide_exit()
+{
+}
+
+void ksu_selinux_hide_drop_backup_if_unused()
+{
+}
+
+#else
+"""
+
+
+def patch_selinux_hide_4_14(base):
+    p = os.path.join(base, "feature", "selinux_hide.c")
+    if not os.path.exists(p):
+        print("selinux_hide.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_SELINUX_HIDE_4_14" in s:
+        print("selinux_hide.c: already patched")
+        return
+    lines = s.splitlines(True)
+    inc_end = 0
+    for i, line in enumerate(lines):
+        if line.startswith("#include"):
+            inc_end = i
+    s = "".join(lines[: inc_end + 1]) + "\n" + SELINUX_HIDE_STUB + "".join(lines[inc_end + 1 :])
+    if not s.endswith("\n"):
+        s += "\n"
+    s += "#endif /* KSU_SELINUX_HIDE_4_14 */\n"
+    open(p, "w", encoding="utf-8").write(s)
+    print("selinux_hide.c: stubbed out for < 5.7")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
@@ -563,8 +924,9 @@ def main():
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
                patch_kvcalloc, patch_nofault_apis, patch_lsm_hook,
                patch_file_wrapper, patch_seccomp_cache, patch_pkg_observer,
-               patch_su_mount_ns, patch_app_profile, patch_cpu_spoof, ensure_shims,
-               install_compat_header):
+               patch_su_mount_ns, patch_app_profile, patch_cpu_spoof,
+               patch_selinux_policy_struct, patch_rules_4_14, patch_sepolicy_4_14,
+               patch_selinux_hide_4_14, ensure_shims, install_compat_header):
         try:
             fn(base)
         except FileNotFoundError as e:
