@@ -247,7 +247,7 @@ LSM_STUB = """#else /* LINUX_VERSION_CODE < 4.20: security_hook_heads are list_h
 
 int ksu_lsm_hook(struct ksu_lsm_hook *hook)
 {
-    pr_info("lsm_hook: runtime LSM patching unsupported on this kernel (need >= 4.20)\n");
+    pr_info("lsm_hook: runtime LSM patching unsupported on this kernel");
     return -EOPNOTSUPP;
 }
 
