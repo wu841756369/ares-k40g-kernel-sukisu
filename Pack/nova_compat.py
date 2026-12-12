@@ -199,12 +199,56 @@ def patch_kvcalloc(base):
     print("dispatch.c: kvcalloc -> kvzalloc x%d" % n)
 
 
+REWRITES = [
+    ("copy_to_kernel_nofault(", "probe_kernel_write("),
+    ("copy_from_kernel_nofault(", "probe_kernel_read("),
+    ("strncpy_from_user_nofault(", "strncpy_from_unsafe_user("),
+]
+
+UNTAGGED_MARK = "KSU_UNTAGGED_ADDR_4_14"
+
+
+def patch_nofault_apis(base):
+    """Rewrite 5.x probe/nofault helpers to their 4.14 counterparts."""
+    touched = 0
+    for root, _dirs, files in os.walk(base):
+        for name in files:
+            if not name.endswith((".c", ".h")):
+                continue
+            p = os.path.join(root, name)
+            try:
+                s = open(p, encoding="utf-8").read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            orig = s
+            for old, new in REWRITES:
+                s = s.replace(old, new)
+            if "untagged_addr(" in s and UNTAGGED_MARK not in s:
+                lines = s.splitlines(True)
+                idx = 0
+                for i, line in enumerate(lines):
+                    if line.startswith("#include"):
+                        idx = i
+                block = (
+                    "\n/* " + UNTAGGED_MARK + " */\n"
+                    "#ifndef untagged_addr\n"
+                    "#define untagged_addr(addr) (addr)\n"
+                    "#endif\n"
+                )
+                lines.insert(idx + 1, block)
+                s = "".join(lines)
+            if s != orig:
+                open(p, "w", encoding="utf-8").write(s)
+                touched += 1
+    print("nofault/untagged compat: %d file(s) touched" % touched)
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
-               patch_kvcalloc, ensure_shims):
+               patch_kvcalloc, patch_nofault_apis, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
