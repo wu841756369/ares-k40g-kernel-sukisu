@@ -988,6 +988,60 @@ def patch_selinux_objsec_4_14(base):
     print("objsec 4.14 inlining: %s" % (", ".join(touched) if touched else "nothing to do"))
 
 
+
+def patch_ksyscall_4_14(base):
+    """4.14 arm64 names syscalls sys_*, not __arm64_sys_*; use ksys_* wrappers."""
+    p = os.path.join(base, "include", "util.h")
+    s = open(p, encoding="utf-8").read()
+    if "KSU_KSYSCALL_4_14" not in s:
+        old = "#define ksu_close_fd(fd) ({ ksyscall(close, fd); })"
+        new = ("/* KSU_KSYSCALL_4_14: no __arm64_sys_* wrappers before 4.17 */\n"
+               "#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)\n"
+               "#define ksu_close_fd(fd) ({ ksys_close(fd); })\n"
+               "#else\n"
+               "#define ksu_close_fd(fd) ({ ksyscall(close, fd); })\n"
+               "#endif")
+        if old in s:
+            s = s.replace(old, new, 1)
+            open(p, "w", encoding="utf-8").write(s)
+            print("util.h: ksu_close_fd switched to ksys_close for 4.14")
+        else:
+            print("util.h: ksu_close_fd anchor missing")
+
+    p = os.path.join(base, "infra", "su_mount_ns.c")
+    s = open(p, encoding="utf-8").read()
+    if "KSU_KSYSCALL_4_14" not in s:
+        n1 = s.count("ksyscall(setns, ")
+        n2 = s.count("ksyscall(unshare, ")
+        s = s.replace("ksyscall(setns, fd, CLONE_NEWNS)", "ksys_setns(fd, CLONE_NEWNS)")
+        s = s.replace("ksyscall(unshare, CLONE_NEWNS)", "ksys_unshare(CLONE_NEWNS)")
+        s = s.replace("#include", "/* KSU_KSYSCALL_4_14: ksys_* wrappers instead of __arm64_sys_* */\n#include", 1)
+        open(p, "w", encoding="utf-8").write(s)
+        print("su_mount_ns.c: setns x%d, unshare x%d rewritten" % (n1, n2))
+
+
+def patch_seccomp_release_4_14(base):
+    p = os.path.join(base, "policy", "app_profile.c")
+    if not os.path.exists(p):
+        print("app_profile.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_SECCOMP_RELEASE_4_14" in s:
+        print("app_profile.c: seccomp release already guarded")
+        return
+    old = "    seccomp_filter_release(fake);"
+    new = ("    /* KSU_SECCOMP_RELEASE_4_14: seccomp_filter_release() is 5.9+ */\n"
+           "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)\n"
+           "    seccomp_filter_release(fake);\n"
+           "#endif")
+    if old not in s:
+        print("app_profile.c: seccomp_filter_release anchor missing")
+        return
+    s = s.replace(old, new, 1)
+    open(p, "w", encoding="utf-8").write(s)
+    print("app_profile.c: seccomp_filter_release gated to >= 5.9")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
@@ -998,7 +1052,7 @@ def main():
                patch_su_mount_ns, patch_app_profile, patch_cpu_spoof,
                patch_selinux_policy_struct, patch_rules_4_14, patch_sepolicy_4_14,
                patch_selinux_hide_4_14, patch_selinux_objsec_4_14,
-               ensure_shims, install_compat_header):
+               patch_ksyscall_4_14, patch_seccomp_release_4_14, ensure_shims, install_compat_header):
         try:
             fn(base)
         except FileNotFoundError as e:
