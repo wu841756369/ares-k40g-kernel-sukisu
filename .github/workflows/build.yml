@@ -897,56 +897,25 @@ jobs:
 
           echo "PACK_NAME=${{ env.DEVICE_CODENAME }}-${{ env.ROM_TEXT }}-$TIME-${{ env.PACK_METHOD }}${{ env.LXC_STATUS }}.zip" >> $GITHUB_ENV
 
-      - name: Make Latest Boot Image
+      - name: Pack boot.img (header v2, stock ramdisk + dtb)
         if: env.PACK_METHOD == 'MKBOOTIMG'
         shell: bash
         run: |
-          cd $GITHUB_WORKSPACE/
+          cd $GITHUB_WORKSPACE
           IMAGE_DIR="$GITHUB_WORKSPACE/device_kernel/out/arch/arm64/boot"
           TIME=$(date +"%Y%m%d%H%M%S")
-          FORMAT_MKBOOTING=$(echo `mkboottools/unpack_bootimg.py --boot_img=boot_source_${{ env.DEVICE_NAME }}.img --format mkbootimg`)
+          ls -la "$IMAGE_DIR" | head -20
+          python3 Pack/repack_boot.py boot_source_${{ env.DEVICE_NAME }}.img "$IMAGE_DIR" ares-${{ env.ROM_TEXT }}-$TIME-boot.img Pack/stock_dtb.bin
+          echo "PACK_NAME=ares-${{ env.ROM_TEXT }}-$TIME-boot.img" >> $GITHUB_ENV
+          rm -f boot_source_${{ env.DEVICE_NAME }}.img
+          ls -la *.img
 
-          mkboottools/unpack_bootimg.py --boot_img boot_source_${{ env.DEVICE_NAME }}.img
-
-          if [[ -f "$IMAGE_DIR/Image.gz-dtb" ]]; then
-            rm -f out/kernel
-            cp -fp $IMAGE_DIR/Image.gz-dtb out/kernel
-            echo "Found Image.gz-dtb !"
-          elif [[ -f "$IMAGE_DIR/Image.gz" ]]; then
-            rm -f out/kernel
-            cp -fp $IMAGE_DIR/Image.gz out/kernel
-            echo "Found Image.gz !"
-          elif [[ -f "$IMAGE_DIR/Image" ]]; then
-            rm -f out/kernel
-            cp -fp $IMAGE_DIR/Image out/kernel
-            echo "Found Image !"
-          fi
-
-          if [ -f "$IMAGE_DIR/dtb" ]; then
-            echo "Found DTB!"
-            cp -fp $IMAGE_DIR/dtb out/dtb
-          elif [ "${{ env.GENERATE_DTB }}" == "true" ]; then
-            if [ -d "$IMAGE_DIR/dts/vendor/${{ env.GENERATE_CHIP }}" ]; then
-                cat $IMAGE_DIR/dts/vendor/${{ env.GENERATE_CHIP }}/*.dtb > $IMAGE_DIR/DTB
-                cp -fp $IMAGE_DIR/DTB tmp
-                echo "Generated ${{ env.GENERATE_CHIP }} DTB."
-            elif [ -d "$IMAGE_DIR/dts/${{ env.GENERATE_CHIP }}" ]; then
-                cat $IMAGE_DIR/dts/${{ env.GENERATE_CHIP }}/*.dtb > $IMAGE_DIR/DTB
-                cp -fp $IMAGE_DIR/DTB tmp
-                echo "Generated ${{ env.GENERATE_CHIP }} DTB."
-            else
-                echo "Missing .dtb file in dts or dts/vendor ! Generate Failed !"
-                false
-            fi
-          else
-            echo "Doesn't found DTB! Your device maybe needn't the file."
-          fi
-
-          eval "mkboottools/mkbootimg.py $FORMAT_MKBOOTING -o ${{ env.DEVICE_CODENAME }}-${{ env.ROM_TEXT }}-$TIME-image${{ env.LXC_STATUS }}.img"
-
-          echo "PACK_NAME=${{ env.DEVICE_CODENAME }}-${{ env.ROM_TEXT }}-$TIME-image${{ env.LXC_STATUS }}.img" >> $GITHUB_ENV
-
-          rm -f $GITHUB_WORKSPACE/boot_source_${{ env.DEVICE_NAME }}.img
+      - name: Upload boot.img
+        if: env.PACK_METHOD == 'MKBOOTIMG'
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-${{ env.DEVICE_CODENAME }}-${{ env.KERNELSU_NAME }}
+          path: ${{ github.workspace }}/${{ env.PACK_NAME }}
 
       - name: Upload Build Artifacts For Boot Image
         if: env.PACK_METHOD == 'Anykernel3'
