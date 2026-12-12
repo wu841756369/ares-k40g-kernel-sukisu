@@ -1,18 +1,18 @@
-name: Build ares non-GKI kernel + SukiSU-Nova + SUSFS + KPM
+name: PROBE ares baseline (no KSU)
 on:
   workflow_call:
   workflow_dispatch:
 env:
   PYTHON_VERSION: "3" # Only 2(Ubuntu 22.04) or 3(Any OS Versions).
   PACK_METHOD: "MKBOOTIMG" # Anykernel3 need SOURCE and BRANCH, MKBOOTIMG needn't it.
-  KERNELSU_METHOD: "only" # shell, manual and only.
+  KERNELSU_METHOD: "none" # shell, manual, only, none (baseline probe).
   PATCHES_SOURCE: "author/source" # [your_name]/[your_patch] -> gooder123/NonGKI_Patcher
   PATCHES_BRANCH: "branch" # [your_branch] -> main
   HOOK_METHOD: "skip" # Nova hooks syscalls itself; skip legacy patch scripts.
   HOOK_OLDER: "false" # contain backport older patch and syscall older patch.
   PROFILE_NAME: "ares_sukisu_a12.env" # your profile name.
   KERNELSU_SUS_PATCH: "false" # if u need manual susfs patch to kernelsu.
-  KPM_ENABLE: "true" # Only use it for SukiSU-Ultra.
+  KPM_ENABLE: "false" # Only use it for SukiSU-Ultra.
   KPM_IMAGE_PATCH: "false" # patch Image for KPM (SukiSU-Ultra only)
   KPM_PATCH_SOURCE: "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux" # patch exec file source -> raw.githubusercontent.com/Test/Test/patch .
   GENERATE_DTB: "false" # if u kernel need DTB , but cannot auto generate it. (Only Anykernel3).
@@ -265,7 +265,9 @@ jobs:
             ARCH=arm
           fi
 
-          echo "CONFIG_KSU=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
+          if [[ "${{ env.KERNELSU_METHOD }}" != "none" ]]; then
+            echo "CONFIG_KSU=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
+          fi
           if [[ "${{ env.KERNELSU_SOURCE }}" == *SukiSU* ]] && [[ "${{ env.KPM_ENABLE }}" == "true" ]]; then
             echo "CONFIG_KALLSYMS=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KALLSYMS_ALL=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
@@ -363,10 +365,10 @@ jobs:
                 echo "KernelSU git done."
             fi
           else
-            false
+            echo "KernelSU disabled !"
           fi
           echo "KERNELSU_METHOD=${{ env.KERNELSU_METHOD }}" >> $GITHUB_ENV
-          KSU_VERSION=$(cd ${{ env.KERNELSU_NAME }} && expr $(/usr/bin/git rev-list --count HEAD) + 10200)
+          KSU_VERSION=$(cd ${{ env.KERNELSU_NAME }} 2>/dev/null && expr $(/usr/bin/git rev-list --count HEAD) + 10200) || KSU_VERSION=0
           echo "UPLOADNAME=-${{ env.KERNELSU_NAME }}_$KSU_VERSION" >> $GITHUB_ENV
 
           # KPM Checker
@@ -426,6 +428,7 @@ jobs:
           find . -name "*.rej" -maxdepth 3 | head -20
 
       - name: 4.14 kernel hooks (path_umount) and config
+        if: env.KERNELSU_METHOD != 'none'
         shell: bash
         run: |
           cd $GITHUB_WORKSPACE/device_kernel
@@ -437,6 +440,7 @@ jobs:
           echo "hook step done"
 
       - name: Nova 4.14 source compat
+        if: env.KERNELSU_METHOD != 'none'
         shell: bash
         run: |
           cd $GITHUB_WORKSPACE/device_kernel
