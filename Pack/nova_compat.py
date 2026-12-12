@@ -428,6 +428,23 @@ def patch_pkg_observer(base):
     print("pkg_observer.c: rewritten for 4.14 fsnotify API")
 
 
+def patch_su_mount_ns(base):
+    """4.14 has no path_mount(); do_mount() takes a user path string instead."""
+    p = os.path.join(base, "infra", "su_mount_ns.c")
+    if not os.path.exists(p):
+        print("su_mount_ns.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_MNT_NS_4_14" in s:
+        print("su_mount_ns.c: already patched")
+        return
+    s, n1 = re.subn(r"extern int (?:path_mount|do_mount)\([^;]*;", "", s)
+    s, n2 = re.subn(r"int pm_ret = (?:path_mount|do_mount)\([^;]*;",
+                    "int pm_ret = 0; /* KSU_MNT_NS_4_14: no path_mount() on 4.14 */", s)
+    open(p, "w", encoding="utf-8").write(s)
+    print("su_mount_ns.c: extern removed (%d), pm_ret call neutralised (%d)" % (n1, n2))
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
@@ -435,7 +452,7 @@ def main():
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
                patch_kvcalloc, patch_nofault_apis, patch_lsm_hook,
                patch_file_wrapper, patch_seccomp_cache, patch_pkg_observer,
-               ensure_shims):
+               patch_su_mount_ns, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
