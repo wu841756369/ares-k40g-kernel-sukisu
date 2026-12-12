@@ -917,6 +917,38 @@ def patch_selinux_hide_4_14(base):
     print("selinux_hide.c: stubbed out for < 5.7")
 
 
+def patch_selinux_objsec_4_14(base):
+    """4.14 objsec.h has no selinux_cred()/selinux_inode() accessors (vendor variant)."""
+    cred_re = re.compile(r"selinux_cred\((\w+)\)")
+    touched = []
+    for rel in ("selinux/selinux.c", "selinux/inode.c", "selinux/rules.c",
+                "feature/selinux_hide.c", "hook/setuid_hook.c", "infra/file_wrapper.c"):
+        p = os.path.join(base, *rel.split("/"))
+        if not os.path.exists(p):
+            continue
+        s = open(p, encoding="utf-8").read()
+        if "KSU_OBJSEC_4_14" in s:
+            continue
+        orig = s
+        if "selinux_cred(" in s:
+            s = cred_re.sub(r"((struct task_security_struct *)(\1)->security)", s)
+        for old, new in (
+            ("selinux_inode(inode)", "((struct inode_security_struct *)(inode)->i_security)"),
+            ("selinux_superblock(sb)", "((struct superblock_security_struct *)(sb)->s_security)"),
+        ):
+            s = s.replace(old, new)
+        if s != orig:
+            lines = s.splitlines(True)
+            idx = 0
+            for i, line in enumerate(lines):
+                if line.startswith("#include"):
+                    idx = i
+            lines.insert(idx + 1, "\n/* KSU_OBJSEC_4_14: objsec accessors inlined for 4.14 */\n")
+            open(p, "w", encoding="utf-8").write("".join(lines))
+            touched.append(rel)
+    print("objsec 4.14 inlining: %s" % (", ".join(touched) if touched else "nothing to do"))
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
@@ -926,7 +958,8 @@ def main():
                patch_file_wrapper, patch_seccomp_cache, patch_pkg_observer,
                patch_su_mount_ns, patch_app_profile, patch_cpu_spoof,
                patch_selinux_policy_struct, patch_rules_4_14, patch_sepolicy_4_14,
-               patch_selinux_hide_4_14, ensure_shims, install_compat_header):
+               patch_selinux_hide_4_14, patch_selinux_objsec_4_14,
+               ensure_shims, install_compat_header):
         try:
             fn(base)
         except FileNotFoundError as e:
