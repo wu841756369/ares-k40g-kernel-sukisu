@@ -997,14 +997,14 @@ def patch_ksyscall_4_14(base):
         old = "#define ksu_close_fd(fd) ({ ksyscall(close, fd); })"
         new = ("/* KSU_KSYSCALL_4_14: no __arm64_sys_* wrappers before 4.17 */\n"
                "#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)\n"
-               "#define ksu_close_fd(fd) ({ ksys_close(fd); })\n"
+               "#define ksu_close_fd(fd) ({ sys_close(fd); })\n"
                "#else\n"
                "#define ksu_close_fd(fd) ({ ksyscall(close, fd); })\n"
                "#endif")
         if old in s:
             s = s.replace(old, new, 1)
             open(p, "w", encoding="utf-8").write(s)
-            print("util.h: ksu_close_fd switched to ksys_close for 4.14")
+            print("util.h: ksu_close_fd switched to sys_close for 4.14")
         else:
             print("util.h: ksu_close_fd anchor missing")
 
@@ -1013,8 +1013,8 @@ def patch_ksyscall_4_14(base):
     if "KSU_KSYSCALL_4_14" not in s:
         n1 = s.count("ksyscall(setns, ")
         n2 = s.count("ksyscall(unshare, ")
-        s = s.replace("ksyscall(setns, fd, CLONE_NEWNS)", "ksys_setns(fd, CLONE_NEWNS)")
-        s = s.replace("ksyscall(unshare, CLONE_NEWNS)", "ksys_unshare(CLONE_NEWNS)")
+        s = s.replace("ksyscall(setns, fd, CLONE_NEWNS)", "sys_setns(fd, CLONE_NEWNS)")
+        s = s.replace("ksyscall(unshare, CLONE_NEWNS)", "sys_unshare(CLONE_NEWNS)")
         s = s.replace("#include", "/* KSU_KSYSCALL_4_14: ksys_* wrappers instead of __arm64_sys_* */\n#include", 1)
         open(p, "w", encoding="utf-8").write(s)
         print("su_mount_ns.c: setns x%d, unshare x%d rewritten" % (n1, n2))
