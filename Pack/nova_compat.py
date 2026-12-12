@@ -497,6 +497,25 @@ def install_compat_header(base):
     print("Kbuild: -include ksu_4_14_compat.h added")
 
 
+def patch_app_profile(base):
+    """4.14 struct seccomp has no filter_count (added in 5.9)."""
+    p = os.path.join(base, "policy", "app_profile.c")
+    if not os.path.exists(p):
+        print("app_profile.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_SECCOMP_NO_FILTER_COUNT" in s:
+        print("app_profile.c: already patched")
+        return
+    old = "    atomic_set(&current->seccomp.filter_count, 0);"
+    if old not in s:
+        print("app_profile.c: anchor missing, skip")
+        return
+    s = s.replace(old, "    /* KSU_SECCOMP_NO_FILTER_COUNT: struct seccomp lacks filter_count on 4.14 */", 1)
+    open(p, "w", encoding="utf-8").write(s)
+    print("app_profile.c: filter_count reset dropped for 4.14")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
@@ -504,7 +523,8 @@ def main():
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
                patch_kvcalloc, patch_nofault_apis, patch_lsm_hook,
                patch_file_wrapper, patch_seccomp_cache, patch_pkg_observer,
-               patch_su_mount_ns, ensure_shims, install_compat_header):
+               patch_su_mount_ns, patch_app_profile, ensure_shims,
+               install_compat_header):
         try:
             fn(base)
         except FileNotFoundError as e:
