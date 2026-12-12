@@ -68,6 +68,7 @@ def pad(b, ps):
 def main():
     stock_path, image_dir, out_path = sys.argv[1:4]
     dtb_override = sys.argv[4] if len(sys.argv) > 4 else None
+    total_size = int(sys.argv[5]) if len(sys.argv) > 5 else 0
     with open(stock_path, "rb") as f:
         d = f.read()
     h = read_header(d)
@@ -136,10 +137,20 @@ def main():
         blob += pad(dtb, ps)
     blob = pad(bytes(blob), ps)
 
+    if total_size and total_size > len(blob):
+        # keep the exact partition footprint (MTK boot partition is 128 MiB).
+        # everything past the payload is zeroed on purpose: this removes both the
+        # stale vbmeta blob and the AVB footer, so the bootloader does not try to
+        # verify a hash that belongs to the old kernel.
+        blob = blob + b"\x00" * (total_size - len(blob))
+        print("padded to %d bytes (partition size), avb footer cleared" % total_size)
+
     with open(out_path, "wb") as f:
         f.write(blob)
     print("wrote %s (%d bytes) kernel=%d ramdisk=%d dtb=%d"
           % (out_path, len(blob), len(kernel), len(parts["ramdisk"]), len(dtb)))
+    print("footer(64):", bytes(blob[-64:]).hex()[:32], "->",
+          "AVB present" if bytes(blob[-64:-60]) == b"AVBf" else "no AVB footer")
 
     chk = read_header(blob)
     print("verify: header_version=%d kernel=%d ramdisk=%d dtb=%d cmdline=%r"
