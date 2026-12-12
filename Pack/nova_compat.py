@@ -423,7 +423,7 @@ def patch_pkg_observer(base):
     block = "/* KSU_PKG_OBSERVER_4_14 */\n" + PKG_OBS
     s = s[:start] + block + s[end:]
     s = s.replace("fsnotify_add_inode_mark(m, inode, 0)",
-                  "fsnotify_add_mark(m, g, inode, NULL, 0)")
+                  "fsnotify_add_mark(m, inode, NULL, 0)")
     open(p, "w", encoding="utf-8").write(s)
     print("pkg_observer.c: rewritten for 4.14 fsnotify API")
 
