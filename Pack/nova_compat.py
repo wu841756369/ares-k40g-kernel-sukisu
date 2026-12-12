@@ -205,6 +205,7 @@ REWRITES = [
     ("strncpy_from_user_nofault(", "strncpy_from_unsafe("),
     ("__flush_icache_range(", "flush_icache_range("),
     ("#include <uapi/linux/mount.h>", "#include <linux/mount.h>"),
+    ("path_mount(", "do_mount("),
 ]
 
 UNTAGGED_MARK = "KSU_UNTAGGED_ADDR_4_14"
@@ -381,13 +382,60 @@ def patch_seccomp_cache(base):
     print("seccomp_cache.c: guarded with 4.14 no-op stubs")
 
 
+PKG_OBS = """static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode,
+                            struct fsnotify_mark *inode_mark, struct fsnotify_mark *vfsmount_mark,
+                            u32 mask, const void *data, int data_type,
+                            const unsigned char *file_name, u32 cookie,
+                            struct fsnotify_iter_info *iter_info)
+{
+    if (!file_name || !*file_name)
+        return 0;
+    if (mask & FS_ISDIR)
+        return 0;
+    if (!strcmp((const char *)file_name, "packages.list")) {
+        pr_info("packages.list detected");
+        ksu_defer_track_throne();
+    }
+    return 0;
+}
+
+static const struct fsnotify_ops ksu_ops = {
+    .handle_event = ksu_handle_event,
+};"""
+
+
+def patch_pkg_observer(base):
+    """4.14 uses fsnotify_ops.handle_event and fsnotify_add_mark()."""
+    p = os.path.join(base, "manager", "pkg_observer.c")
+    if not os.path.exists(p):
+        print("pkg_observer.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_PKG_OBSERVER_4_14" in s:
+        print("pkg_observer.c: already patched")
+        return
+    start = s.find("static int ksu_handle_inode_event")
+    ops = s.find("static const struct fsnotify_ops ksu_ops = {")
+    if start < 0 or ops < 0:
+        print("pkg_observer.c: anchors missing, skip")
+        return
+    end = s.find("};", ops) + 2
+    block = "/* KSU_PKG_OBSERVER_4_14 */\n" + PKG_OBS
+    s = s[:start] + block + s[end:]
+    s = s.replace("fsnotify_add_inode_mark(m, inode, 0)",
+                  "fsnotify_add_mark(m, g, inode, NULL, 0)")
+    open(p, "w", encoding="utf-8").write(s)
+    print("pkg_observer.c: rewritten for 4.14 fsnotify API")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
                patch_kvcalloc, patch_nofault_apis, patch_lsm_hook,
-               patch_file_wrapper, patch_seccomp_cache, ensure_shims):
+               patch_file_wrapper, patch_seccomp_cache, patch_pkg_observer,
+               ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
