@@ -119,11 +119,74 @@ def ensure_shims(base):
         print("shim created:", rel)
 
 
+def patch_patch_memory(base):
+    p = os.path.join(base, "hook", "arm64", "patch_memory.c")
+    if not os.path.exists(p):
+        print("patch_memory.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    changed = False
+
+    if "KSU_PHYS_FROM_VIRT_4_14" not in s:
+        start = s.find("    struct mm_struct *mm = &init_mm;")
+        end = s.find("    return __pte_to_phys(*pte) + ((addr & ~PAGE_MASK));")
+        if start < 0 or end < 0:
+            print("patch_memory.c: phys_from_virt anchor missing, skip")
+        else:
+            end += len("    return __pte_to_phys(*pte) + ((addr & ~PAGE_MASK));")
+            body = """    struct mm_struct *mm = &init_mm; /* KSU_PHYS_FROM_VIRT_4_14 */
+    pgd_t *pgd;
+    pud_t *pud;
+    pmd_t *pmd;
+    pte_t *pte;
+
+    *err = 0;
+
+    pgd = pgd_offset(mm, addr);
+    if (pgd_none(*pgd) || pgd_bad(*pgd))
+        goto fail;
+
+    pud = pud_offset(pgd, addr);
+    if (pud_none(*pud) || pud_bad(*pud))
+        goto fail;
+#if defined(pud_sect)
+    if (pud_sect(*pud))
+        return (pud_val(*pud) & PUD_MASK) + (addr & ~PUD_MASK);
+#endif
+
+    pmd = pmd_offset(pud, addr);
+#if defined(pmd_sect)
+    if (pmd_sect(*pmd))
+        return (pmd_val(*pmd) & PMD_MASK) + (addr & ~PMD_MASK);
+#endif
+    if (pmd_none(*pmd) || pmd_bad(*pmd))
+        goto fail;
+
+    pte = pte_offset_kernel(pmd, addr);
+    if (!pte)
+        goto fail;
+    if (!pte_present(*pte))
+        goto fail;
+
+    return (pte_val(*pte) & PAGE_MASK) + (addr & ~PAGE_MASK);"""
+            s = s[:start] + body + s[end:]
+            changed = True
+            print("patch_memory.c: phys_from_virt rewritten for 4.14 (4-level walk)")
+
+    if "copy_to_kernel_nofault" in s:
+        s = s.replace("copy_to_kernel_nofault(", "probe_kernel_write(")
+        changed = True
+        print("patch_memory.c: copy_to_kernel_nofault -> probe_kernel_write")
+
+    if changed:
+        open(p, "w", encoding="utf-8").write(s)
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
-    for fn in (patch_syscall_header, patch_module_import_ns, ensure_shims):
+    for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
