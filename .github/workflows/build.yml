@@ -450,6 +450,14 @@ jobs:
           grep -q "^static bool may_mount(void);" fs/namespace.c && echo "may_mount forward decl ok"
           grep -q "ksu_handle_execveat_sucompat(&fd, &filename" fs/exec.c && echo "execve hook ok"
 
+      - name: Nova 4.14 source compat
+        shell: bash
+        run: |
+          cd $GITHUB_WORKSPACE/device_kernel
+          python3 $GITHUB_WORKSPACE/Pack/nova_compat.py drivers/kernelsu
+          grep -n "syscall_fn_t" drivers/kernelsu/hook/syscall_hook.h | head -3
+          grep -n "MODULE_IMPORT_NS" drivers/kernelsu/core/init.c || true
+
       - name: Patch Kernel for no-kprobe
         shell: bash
         run: |
