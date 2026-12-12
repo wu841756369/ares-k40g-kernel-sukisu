@@ -202,7 +202,12 @@ jobs:
           elif [[ "${{ env.CLANG_SOURCE }}" == *'.tar.gz' ]]; then
             wget -O clang.tar.gz ${{ env.CLANG_SOURCE }}
             mkdir clang-custom
-            tar -C clang-custom/ -zxvf clang.tar.gz
+            # AOSP prebuilts archives wrap everything in a single clang-<ver>/ dir.
+            if tar -tzf clang.tar.gz | head -1 | grep -q '/$'; then
+              tar -C clang-custom/ -zxvf clang.tar.gz --strip-components 1
+            else
+              tar -C clang-custom/ -zxvf clang.tar.gz
+            fi
           elif [[ "${{ env.CLANG_SOURCE }}" == *'.tar.xz' ]]; then
             wget -O clang.tar.xz ${{ env.CLANG_SOURCE }}
             mkdir clang-custom
@@ -298,10 +303,13 @@ jobs:
         shell: bash
         run: |
           cd $GITHUB_WORKSPACE/device_kernel
-          printf 'CONFIG_LOCALVERSION="-B站by吴风数码"\n' >> ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
-          echo 'CONFIG_LOCALVERSION_AUTO=n' >> ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
+          DEFCONF="./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}"
+          # drop whatever the base config already says about the release string
+          sed -i '/^CONFIG_LOCALVERSION=/d; /^CONFIG_LOCALVERSION_AUTO/d' "$DEFCONF"
+          printf 'CONFIG_LOCALVERSION="-B站by吴风数码"\n' >> "$DEFCONF"
+          echo 'CONFIG_LOCALVERSION_AUTO=n' >> "$DEFCONF"
           rm -rf .git
-          tail -n 5 ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
+          tail -n 5 "$DEFCONF"
           head -n 5 Makefile
 
       - name: Set Pack Method and KernelSU and SUSFS
