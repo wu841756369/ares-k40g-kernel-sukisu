@@ -5,6 +5,7 @@ Usage: nova_compat.py <path-to-kernelsu-dir>   (e.g. drivers/kernelsu)
 Idempotent: safe to run multiple times.
 """
 import os
+import re
 import sys
 
 MARK_14 = "KSU_SYSCALL_FN_T_4_14"
@@ -182,11 +183,28 @@ def patch_patch_memory(base):
         open(p, "w", encoding="utf-8").write(s)
 
 
+def patch_kvcalloc(base):
+    """kvcalloc() is 4.18+; rewrite to kvzalloc() for 4.14."""
+    p = os.path.join(base, "supercall", "dispatch.c")
+    if not os.path.exists(p):
+        print("supercall/dispatch.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "kvcalloc" not in s:
+        print("dispatch.c: no kvcalloc")
+        return
+    new, n = re.subn(r"kvcalloc\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,\s*([^)]+?)\s*\)",
+                     r"kvzalloc((\1) * (\2), \3)", s)
+    open(p, "w", encoding="utf-8").write(new)
+    print("dispatch.c: kvcalloc -> kvzalloc x%d" % n)
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
-    for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory, ensure_shims):
+    for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
+               patch_kvcalloc, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
