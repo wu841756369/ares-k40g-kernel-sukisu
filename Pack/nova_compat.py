@@ -71,7 +71,7 @@ def patch_module_import_ns(base):
 
 
 SHIMS = {
-    "linux/pgtable.h": (
+    "include/linux/pgtable.h": (
         "/* 4.14 shim: no include/linux/pgtable.h yet */\n"
         "#ifndef __LINUX_PGTABLE_SHIM_4_14\n"
         "#define __LINUX_PGTABLE_SHIM_4_14\n"
@@ -79,14 +79,14 @@ SHIMS = {
         "#include <asm-generic/pgtable.h>\n"
         "#endif\n"
     ),
-    "linux/minmax.h": (
+    "include/linux/minmax.h": (
         "/* 4.14 shim: min/max/clamp live in linux/kernel.h */\n"
         "#ifndef __LINUX_MINMAX_SHIM_4_14\n"
         "#define __LINUX_MINMAX_SHIM_4_14\n"
         "#include <linux/kernel.h>\n"
         "#endif\n"
     ),
-    "linux/hex.h": (
+    "include/linux/hex.h": (
         "/* 4.14 shim: hex helpers declared in linux/kernel.h */\n"
         "#ifndef __LINUX_HEX_SHIM_4_14\n"
         "#define __LINUX_HEX_SHIM_4_14\n"
