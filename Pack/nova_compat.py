@@ -204,6 +204,7 @@ REWRITES = [
     ("copy_from_kernel_nofault(", "probe_kernel_read("),
     ("strncpy_from_user_nofault(", "strncpy_from_unsafe("),
     ("__flush_icache_range(", "flush_icache_range("),
+    ("#include <uapi/linux/mount.h>", "#include <linux/mount.h>"),
 ]
 
 UNTAGGED_MARK = "KSU_UNTAGGED_ADDR_4_14"
