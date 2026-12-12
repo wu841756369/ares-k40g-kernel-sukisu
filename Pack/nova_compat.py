@@ -7,29 +7,32 @@ Idempotent: safe to run multiple times.
 import os
 import sys
 
-TYPEDEF_MARK = "typedef long (*syscall_fn_t)"
+MARK_14 = "KSU_SYSCALL_FN_T_4_14"
 
 
 def patch_syscall_header(base):
     p = os.path.join(base, "hook", "syscall_hook.h")
     s = open(p, encoding="utf-8").read()
-    if TYPEDEF_MARK in s:
+    if MARK_14 in s:
         print("syscall_hook.h: already patched")
         return
-    old = "#include <asm/syscall.h>"
-    if old not in s:
-        print("syscall_hook.h: include anchor missing, skip")
+    anchor = "extern syscall_fn_t *ksu_syscall_table;"
+    if anchor not in s:
+        print("syscall_hook.h: anchor missing, skip")
         return
-    new = (
-        "#include <asm/syscall.h>\n"
-        "#include <linux/version.h>\n\n"
-        "/* Linux < 4.17 does not provide syscall_fn_t */\n"
-        "#if defined(__aarch64__) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)\n"
+    block = (
+        "/* Linux < 4.17 does not provide syscall_fn_t for arm64 */\n"
+        "#include <linux/version.h>\n"
+        "#if defined(__aarch64__) && (LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0))\n"
+        "#ifndef " + MARK_14 + "\n"
+        "#define " + MARK_14 + "\n"
         "typedef long (*syscall_fn_t)(const struct pt_regs *regs);\n"
         "#endif\n"
+        "#endif\n\n"
     )
-    open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-    print("syscall_hook.h: syscall_fn_t typedef added")
+    s = s.replace(anchor, block + anchor, 1)
+    open(p, "w", encoding="utf-8").write(s)
+    print("syscall_hook.h: arm64 syscall_fn_t typedef inserted before extern decl")
 
 
 def patch_module_import_ns(base):
