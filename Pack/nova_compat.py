@@ -202,7 +202,7 @@ def patch_kvcalloc(base):
 REWRITES = [
     ("copy_to_kernel_nofault(", "probe_kernel_write("),
     ("copy_from_kernel_nofault(", "probe_kernel_read("),
-    ("strncpy_from_user_nofault(", "strncpy_from_unsafe_user("),
+    ("strncpy_from_user_nofault(", "strncpy_from_unsafe("),
 ]
 
 UNTAGGED_MARK = "KSU_UNTAGGED_ADDR_4_14"
@@ -243,12 +243,68 @@ def patch_nofault_apis(base):
     print("nofault/untagged compat: %d file(s) touched" % touched)
 
 
+LSM_STUB = """#else /* LINUX_VERSION_CODE < 4.20: security_hook_heads are list_head, not hlist */
+
+int ksu_lsm_hook(struct ksu_lsm_hook *hook)
+{
+    pr_info("lsm_hook: runtime LSM patching unsupported on this kernel (need >= 4.20)\n");
+    return -EOPNOTSUPP;
+}
+
+void ksu_lsm_unhook(struct ksu_lsm_hook *hook)
+{
+}
+
+int ksu_register_lsm_hook(struct ksu_lsm_hook *hook)
+{
+    return -EOPNOTSUPP;
+}
+
+void ksu_unregister_lsm_hook(struct ksu_lsm_hook *hook)
+{
+}
+
+void ksu_lsm_hook_init(void)
+{
+}
+
+void ksu_lsm_hook_exit(void)
+{
+}
+#endif
+"""
+
+
+def patch_lsm_hook(base):
+    """4.14 keeps security_hook_heads as list_head; hlist based code cannot build."""
+    p = os.path.join(base, "hook", "lsm_hook.c")
+    if not os.path.exists(p):
+        print("lsm_hook.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_LSM_4_14_GUARD" in s:
+        print("lsm_hook.c: already guarded")
+        return
+    lines = s.splitlines(True)
+    idx = 0
+    for i, line in enumerate(lines):
+        if line.startswith("#include"):
+            idx = i
+    guard = ("\n/* KSU_LSM_4_14_GUARD: hlist-era LSM patching only builds on >= 4.20 */\n"
+             "#include <linux/version.h>\n"
+             "#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0)\n")
+    lines.insert(idx + 1, guard)
+    s = "".join(lines) + LSM_STUB
+    open(p, "w", encoding="utf-8").write(s)
+    print("lsm_hook.c: wrapped in >=4.20 guard with 4.14 stubs")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
-               patch_kvcalloc, patch_nofault_apis, ensure_shims):
+               patch_kvcalloc, patch_nofault_apis, patch_lsm_hook, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
