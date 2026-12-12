@@ -223,6 +223,15 @@ def patch_nofault_apis(base):
             orig = s
             for old, new in REWRITES:
                 s = s.replace(old, new)
+            needs_uaccess = ("strncpy_from_unsafe(" in s or "strncpy_from_user(" in s)
+            if needs_uaccess and "#include <linux/uaccess.h>" not in s and "asm/uaccess.h" not in s:
+                lines = s.splitlines(True)
+                idx = 0
+                for i, line in enumerate(lines):
+                    if line.startswith("#include"):
+                        idx = i
+                lines.insert(idx + 1, "#include <linux/uaccess.h>\n")
+                s = "".join(lines)
             if "untagged_addr(" in s and UNTAGGED_MARK not in s:
                 lines = s.splitlines(True)
                 idx = 0
