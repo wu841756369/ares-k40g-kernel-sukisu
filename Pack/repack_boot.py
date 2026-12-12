@@ -76,7 +76,10 @@ def main():
     ps = h["page_size"] or PAGE
 
     kernel = None
-    for cand in ("Image.gz-dtb", "Image.gz", "Image"):
+    # The stock boot.img carries the DTB in its own section, so we must use the
+    # plain gzip stream here. Image.gz-dtb would embed a second, differently
+    # built DTB inside the kernel section and confuse the bootloader/kernel.
+    for cand in ("Image.gz", "Image.gz-dtb", "Image"):
         p = os.path.join(image_dir, cand)
         if os.path.isfile(p):
             kernel = open(p, "rb").read()
