@@ -224,6 +224,10 @@ def patch_nofault_apis(base):
             orig = s
             for old, new in REWRITES:
                 s = s.replace(old, new)
+            if "__poll_t" in s:
+                s = s.replace("__poll_t", "unsigned int")
+            if "EPOLL" in s:
+                s = re.sub(r"\bEPOLL([A-Z]+)\b", r"POLL\1", s)
             needs_uaccess = ("strncpy_from_unsafe(" in s or "strncpy_from_user(" in s)
             if needs_uaccess and "#include <linux/uaccess.h>" not in s and "asm/uaccess.h" not in s:
                 lines = s.splitlines(True)
