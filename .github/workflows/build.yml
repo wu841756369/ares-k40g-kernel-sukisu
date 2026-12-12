@@ -13,6 +13,7 @@ env:
   PROFILE_NAME: "ares_sukisu_a12.env" # your profile name.
   KERNELSU_SUS_PATCH: "false" # if u need manual susfs patch to kernelsu.
   KPM_ENABLE: "true" # Only use it for SukiSU-Ultra.
+  KPM_IMAGE_PATCH: "false" # patch Image for KPM (SukiSU-Ultra only)
   KPM_PATCH_SOURCE: "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux" # patch exec file source -> raw.githubusercontent.com/Test/Test/patch .
   GENERATE_DTB: "false" # if u kernel need DTB , but cannot auto generate it. (Only Anykernel3).
   GENERATE_CHIP: "qcom" # only supported for qcom and mediatek.
@@ -43,6 +44,7 @@ jobs:
               EXTRA_CMDS
               KERNEL_SOURCE
               KERNEL_BRANCH
+              KERNEL_PIN
               CLANG_SOURCE
               CLANG_BRANCH
               GCC_GNU
@@ -224,6 +226,12 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE
           git clone --recursive ${{ env.KERNEL_SOURCE }} -b ${{ env.KERNEL_BRANCH }} device_kernel --depth=1
+          if [[ -n "$KERNEL_PIN" ]]; then
+            cd device_kernel
+            git fetch --depth=1 origin "$KERNEL_PIN" && git checkout -q --detach FETCH_HEAD \
+              && echo "pinned to $KERNEL_PIN" || echo "WARN: pin failed, keep branch head"
+            cd ..
+          fi
           if [[ -n "${{ env.DEFCONFIG_SOURCE }}" ]]; then
             if [[ -d "device_kernel/arch/arm64/configs" ]]; then
                 wget ${{ env.DEFCONFIG_SOURCE }} -O device_kernel/arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
@@ -738,7 +746,7 @@ jobs:
           fi
 
       - name: KPM Patcher (Experiment)
-        if: env.KPM_ENABLE == 'true'
+        if: env.KPM_ENABLE == 'true' && env.KPM_IMAGE_PATCH == 'true'
         shell: bash
         run: |
           cd $GITHUB_WORKSPACE/device_kernel/
