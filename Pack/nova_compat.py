@@ -309,12 +309,55 @@ def patch_lsm_hook(base):
     print("lsm_hook.c: wrapped in >=4.20 guard with 4.14 stubs")
 
 
+FILE_WRAPPER_STUB = """#else /* LINUX_VERSION_CODE < 4.20: needs iopoll/fadvise/remap_file_range fops */
+
+int ksu_install_file_wrapper(int fd)
+{
+    return -EOPNOTSUPP;
+}
+
+void ksu_file_wrapper_init(void)
+{
+}
+#endif
+"""
+
+
+def patch_file_wrapper(base):
+    p = os.path.join(base, "infra", "file_wrapper.c")
+    if not os.path.exists(p):
+        print("file_wrapper.c: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "KSU_FILE_WRAPPER_4_14_GUARD" in s:
+        print("file_wrapper.c: already guarded")
+        return
+    body = s
+    idx = body.rfind("#endif")
+    lines = body.splitlines(True)
+    last_inc = 0
+    for i, line in enumerate(lines):
+        if line.startswith("#include"):
+            last_inc = i
+    lines.insert(last_inc + 1,
+                 "\n/* KSU_FILE_WRAPPER_4_14_GUARD: modern file_operations fields only */\n"
+                 "#include <linux/version.h>\n"
+                 "#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0)\n")
+    body = "".join(lines)
+    if body.endswith("#endif\n"):
+        body = body[: -len("#endif\n")]
+    body += FILE_WRAPPER_STUB
+    open(p, "w", encoding="utf-8").write(body)
+    print("file_wrapper.c: wrapped in >=4.20 guard with 4.14 stubs")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: nova_compat.py <kernelsu-dir>")
     base = sys.argv[1]
     for fn in (patch_syscall_header, patch_module_import_ns, patch_patch_memory,
-               patch_kvcalloc, patch_nofault_apis, patch_lsm_hook, ensure_shims):
+               patch_kvcalloc, patch_nofault_apis, patch_lsm_hook,
+               patch_file_wrapper, ensure_shims):
         try:
             fn(base)
         except FileNotFoundError as e:
