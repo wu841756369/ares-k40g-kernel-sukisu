@@ -118,7 +118,6 @@ def patch_ksud(base):
         '\t * (no seccomp action cache) -- unleash seccomp and hand it one. */\n'
         '\tif (strstr(path, "ksud") &&\n'
         '\t    (current_euid().val == 0 || is_manager())) {\n'
-        '\t\tksu_seccomp_disable_current();\n'
         '\t\tksu_schedule_fd_install();\n'
         '\t}\n'
     )
