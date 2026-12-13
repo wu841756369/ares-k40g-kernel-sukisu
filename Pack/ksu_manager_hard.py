@@ -98,11 +98,8 @@ def patch_setuid(base):
         return "setuid_hook.c: anchor missing"
     s = s[:m.start()] + HELPER.format(mark=MARK) + s[m.start():]
 
-    # disable seccomp inside the manager branch
-    m = re.search(r"if \(unlikely\(is_uid_manager\(new_uid\)\)\) \{\s*\n", s)
-    if not m:
-        return "setuid_hook.c: is_uid_manager branch missing"
-    s = s[:m.end()] + "\t\tksu_seccomp_disable_current();\n" + s[m.end():]
+    # NOTE: no seccomp fiddling in the manager branch for now -- it is unproven
+    # on 4.14 and the manager only needs the fd to report "installed".
 
     open(p, "w", encoding="utf-8").write(s)
 
