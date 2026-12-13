@@ -65,7 +65,7 @@ def split_payload(d, h):
     return out
 
 
-def build_header(h, kernel, ramdisk, dtb, dtbo, second):
+def build_header(h, kernel, ramdisk, dtb, dtbo, second, cmdline_suffix=""):
     header = bytearray(HDR_V2_SIZE)
     header[0:8] = b"ANDROID!"
     struct.pack_into("<I", header, 8, len(kernel))
@@ -79,7 +79,11 @@ def build_header(h, kernel, ramdisk, dtb, dtbo, second):
     struct.pack_into("<I", header, 40, h["header_version"])
     header[44:48] = h["os_version"]
     header[48:64] = h["name"]
-    header[64:576] = h["cmdline"]
+    if cmdline_suffix:
+        cmd = h["cmdline"].split(b"\x00")[0] + b" " + cmdline_suffix.encode()
+        header[64:576] = cmd.ljust(512, b"\x00")[:512]
+    else:
+        header[64:576] = h["cmdline"]
     header[608:1632] = h["extra_cmdline"]
     struct.pack_into("<I", header, 1632, len(dtbo))
     struct.pack_into("<Q", header, 1636, h["recovery_dtbo_offset"] if dtbo else 0)
@@ -104,7 +108,8 @@ def build_header(h, kernel, ramdisk, dtb, dtbo, second):
 def main():
     stock_path, image_dir, out_path = sys.argv[1:4]
     dtb_override = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else None
-    total_size = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+    total_size = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else 0
+    cmdline_suffix = sys.argv[6] if len(sys.argv) > 6 else ""
 
     d = open(stock_path, "rb").read()
     h = read_header(d)
@@ -127,7 +132,8 @@ def main():
         dtb = open(dtb_override, "rb").read()
         print("dtb override: %s (%d bytes)" % (dtb_override, len(dtb)))
 
-    header = build_header(h, kernel, ramdisk, dtb, parts["recovery_dtbo"], parts["second"])
+    header = build_header(h, kernel, ramdisk, dtb, parts["recovery_dtbo"], parts["second"],
+                          cmdline_suffix)
 
     payload = bytearray()
     payload += header + b"\x00" * (align(len(header), ps) - len(header))
