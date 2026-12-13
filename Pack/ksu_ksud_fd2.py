@@ -27,17 +27,25 @@ MARK = "KSU_414_KSUD_FD2"
 BLOCK = '''/* ==== KSU_414_KSUD_FD2 ==== */
 	/*
 	 * Not gated by ksud_execve_key: that key is disabled as soon as zygote
-	 * starts, and the manager launches ksud long after that.  Without this
-	 * ksud has no fd and its install syscall dies in the seccomp filter.
+	 * starts, and the manager launches ksud long after that.
+	 *
+	 * The path buffer must be generous: the manager's own ksud lives in its
+	 * private dir (/data/data/com.sukisu.nova/files/ksud, 39 chars), and a
+	 * 32-byte read truncated it before the "ksud" part -- the hook silently
+	 * matched nothing.
 	 */
-	if (filename_user && *filename_user) {
-		char kp[32];
+	if (filename_user && *filename_user && current_uid().val >= 10000) {
+		char kp[160];
 		long klen = strncpy_from_user(kp, (const char __user *)untagged_addr((unsigned long)*filename_user),
 					      sizeof(kp) - 1);
 
 		if (klen > 0) {
 			kp[klen] = 0;
-			if (strstr(kp, "ksud")) {
+			if (ksu_fd2_trace < 30) {
+				ksu_fd2_trace++;
+				pr_info("KSUEXEC uid=%d comm=%s path=%s\\n", current_uid().val, current->comm, kp);
+			}
+			if (strstr(kp, "ksu")) {
 				pr_info("ksu: ksud execve %s, preinstall fd\\n", kp);
 				ksu_schedule_fd_install();
 			}
@@ -60,7 +68,8 @@ def main():
         s = s.replace('#include "hook/syscall_hook.h"\n',
                       '#include "hook/syscall_hook.h"\n'
                       '/* KSU_414_KSUD_FD2 */\n'
-                      'extern void ksu_schedule_fd_install(void);\n', 1)
+                      'extern void ksu_schedule_fd_install(void);\n'
+                      'static int ksu_fd2_trace;\n', 1)
     if "#include <linux/uaccess.h>" not in s:
         s = s.replace('#include <linux/ptrace.h>\n',
                       '#include <linux/ptrace.h>\n#include <linux/uaccess.h>\n', 1)
