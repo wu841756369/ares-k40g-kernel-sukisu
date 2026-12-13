@@ -94,6 +94,23 @@ static void ksu_diag_work_fn(struct work_struct *w)
 		}
 	}
 	revert_creds(old);
+
+	/* also push it to the kernel ring buffer: /cache and /data are not
+	 * readable without root, dmesg is (via bugreport). */
+	{
+		char *p = ksu_diag_buf;
+
+		while (*p) {
+			char *nl = strchr(p, '\n');
+
+			if (nl)
+				*nl = 0;
+			pr_info("KSUDIAG| %s\n", p);
+			if (!nl)
+				break;
+			p = nl + 1;
+		}
+	}
 }
 
 void ksu_diag_note_setresuid(uid_t uid)
