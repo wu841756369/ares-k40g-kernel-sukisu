@@ -43,7 +43,8 @@ HELPER = '''/* ==== {mark} ==== */
 #include <linux/fs.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
-#include <linux/slab.h>
+#include <linux/string.h>
+#include <linux/vmalloc.h>
 #include "ksu.h"
 #include "manager/throne_tracker.h"
 
@@ -60,27 +61,34 @@ static void ksu_bootstrap_by_package(void)
 {{
 	struct file *fp;
 	char *buf;
-	loff_t pos = 0;
+	loff_t off = 0;
 	ssize_t n;
+	size_t len = 0;
 	char *p;
+	const size_t cap = 1 << 20;
 
-	buf = kvzalloc(65536, GFP_KERNEL);
+	buf = vmalloc(cap);
 	if (!buf)
 		return;
 
 	fp = filp_open(KSU_BOOT_PKGS, O_RDONLY, 0);
 	if (IS_ERR(fp)) {{
-		kvfree(buf);
+		vfree(buf);
 		return;
 	}}
 
-	n = kernel_read(fp, buf, 65535, &pos);
+	while (len < cap - 1) {{
+		n = kernel_read(fp, buf + len, cap - 1 - len, &off);
+		if (n <= 0)
+			break;
+		len += n;
+	}}
 	filp_close(fp, NULL);
-	if (n <= 0) {{
-		kvfree(buf);
+	if (!len) {{
+		vfree(buf);
 		return;
 	}}
-	buf[n] = 0;
+	buf[len] = 0;
 
 	p = buf;
 	while (p && *p) {{
@@ -104,7 +112,7 @@ static void ksu_bootstrap_by_package(void)
 			break;
 		p = nl + 1;
 	}}
-	kvfree(buf);
+	vfree(buf);
 }}
 
 static void ksu_try_bootstrap_manager(void)
