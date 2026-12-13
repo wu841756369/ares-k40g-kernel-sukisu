@@ -456,7 +456,9 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_fd.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_manager_hard.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_cmdline.py drivers/kernelsu
-          grep -n "ksu_crown_by_pkg\|ksu_proc_cmdline" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -6
+          python3 $GITHUB_WORKSPACE/Pack/ksu_crown2.py drivers/kernelsu
+          python3 $GITHUB_WORKSPACE/Pack/ksu_crown3.py drivers/kernelsu
+          grep -n "ksu_crown_here\|ksu_sys_openat_414\|ksu_proc_cmdline" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -8
           grep -n "ksu_schedule_fd_install\|ksu_crown_by_comm\|ksu_seccomp_disable_current" drivers/kernelsu/supercall/supercall.c drivers/kernelsu/runtime/ksud_integration.c drivers/kernelsu/hook/setuid_hook.c | head -8
           grep -n "KSU_414_MANAGER_BOOTSTRAP\|ksu_try_bootstrap_manager\|ksu_sys_setresuid_414" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -8
           grep -n "ksu_diag_start\|KSU_414_DIAG" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -6
