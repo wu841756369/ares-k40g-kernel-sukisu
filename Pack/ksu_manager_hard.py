@@ -76,7 +76,7 @@ void ksu_crown_by_comm(uid_t ruid, uid_t euid, uid_t suid)
 
 void ksu_trace_setresuid(uid_t ruid, uid_t euid)
 {{
-	if (ksu_setresuid_trace >= 40)
+	if (ksu_setresuid_trace >= 80)
 		return;
 	ksu_setresuid_trace++;
 	pr_info("KSUCD| ruid=%d euid=%d comm=%s appid=%d\\n", ruid, euid, current->comm,
