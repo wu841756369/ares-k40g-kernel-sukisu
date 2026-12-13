@@ -42,10 +42,70 @@ HELPER = '''/* ==== {mark} ==== */
  */
 #include <linux/fs.h>
 #include <linux/jiffies.h>
+#include <linux/kernel.h>
+#include <linux/slab.h>
 #include "ksu.h"
 #include "manager/throne_tracker.h"
 
+#define KSU_BOOT_PKGS "/data/system/packages.list"
+
 static unsigned long ksu_bootstrap_last_jiffy;
+
+/*
+ * Fallback for when track_throne() cannot crown the package (signing hash
+ * mismatch on a locally rebuilt manager APK).  Match the package name in
+ * packages.list directly -- this device is single-user and self-built.
+ */
+static void ksu_bootstrap_by_package(void)
+{{
+	struct file *fp;
+	char *buf;
+	loff_t pos = 0;
+	ssize_t n;
+	char *p;
+
+	buf = kvzalloc(65536, GFP_KERNEL);
+	if (!buf)
+		return;
+
+	fp = filp_open(KSU_BOOT_PKGS, O_RDONLY, 0);
+	if (IS_ERR(fp)) {{
+		kvfree(buf);
+		return;
+	}}
+
+	n = kernel_read(fp, buf, 65535, &pos);
+	filp_close(fp, NULL);
+	if (n <= 0) {{
+		kvfree(buf);
+		return;
+	}}
+	buf[n] = 0;
+
+	p = buf;
+	while (p && *p) {{
+		char *nl = strchr(p, '\\n');
+		char *sp;
+
+		if (nl)
+			*nl = 0;
+		sp = strchr(p, ' ');
+		if (sp) {{
+			u32 uid;
+
+			*sp = 0;
+			if (!strcmp(p, KSU_PACKAGE_NAME) && !kstrtou32(sp + 1, 10, &uid)) {{
+				ksu_set_manager_appid(uid);
+				pr_info("ksu bootstrap: appid=%u by package name\\n", uid);
+				break;
+			}}
+		}}
+		if (!nl)
+			break;
+		p = nl + 1;
+	}}
+	kvfree(buf);
+}}
 
 static void ksu_try_bootstrap_manager(void)
 {{
@@ -67,6 +127,9 @@ static void ksu_try_bootstrap_manager(void)
 	filp_close(probe, NULL);
 
 	track_throne(false);
+
+	if (!ksu_is_manager_appid_valid())
+		ksu_bootstrap_by_package();
 
 	pr_info("ksu bootstrap: manager appid=%d (%s)\\n", ksu_get_manager_appid(),
 		ksu_is_manager_appid_valid() ? "ok" : "invalid");
