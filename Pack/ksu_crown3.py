@@ -41,8 +41,12 @@ static long __nocfi ksu_sys_openat_414(int dfd, const char __user *filename, int
 	/* Crown only: write the manager appid and return.  Touching seccomp or
 	 * the fd table from inside the open path rebooted the device, and Nova's
 	 * own setresuid branch installs the fd anyway once the appid is known. */
-	if (unlikely(!ksu_is_manager_appid_valid()))
-		ksu_crown_by_pkg();
+	if (unlikely(!ksu_is_manager_appid_valid()) && ksu_crown_by_pkg()) {
+		/* The app already passed setresuid() before its argv[0] became the
+		 * package name, so Nova's setuid branch will never fire for this
+		 * process -- hand it the fd from task_work (after openat returns). */
+		ksu_schedule_fd_install();
+	}
 
 	return ret;
 }
