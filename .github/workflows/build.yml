@@ -12,7 +12,7 @@ env:
   HOOK_OLDER: "false" # contain backport older patch and syscall older patch.
   PROFILE_NAME: "ares_sukisu_a12.env" # your profile name.
   KERNELSU_SUS_PATCH: "false" # if u need manual susfs patch to kernelsu.
-  KPM_ENABLE: "true" # Only use it for SukiSU-Ultra.
+  KPM_ENABLE: "false" # Only use it for SukiSU-Ultra.
   KPM_IMAGE_PATCH: "false" # patch Image for KPM (SukiSU-Ultra only)
   KPM_PATCH_SOURCE: "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux" # patch exec file source -> raw.githubusercontent.com/Test/Test/patch .
   GENERATE_DTB: "false" # if u kernel need DTB , but cannot auto generate it. (Only Anykernel3).
@@ -449,6 +449,7 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/device_kernel
           python3 $GITHUB_WORKSPACE/Pack/nova_compat.py drivers/kernelsu
+          python3 $GITHUB_WORKSPACE/Pack/ksu_stage.py drivers/kernelsu
           grep -n "syscall_fn_t" drivers/kernelsu/hook/syscall_hook.h | head -3
           grep -n "MODULE_IMPORT_NS" drivers/kernelsu/core/init.c || true
 
@@ -923,17 +924,21 @@ jobs:
           IMAGE_DIR="$GITHUB_WORKSPACE/device_kernel/out/arch/arm64/boot"
           TIME=$(date +"%Y%m%d%H%M%S")
           ls -la "$IMAGE_DIR" | head -20
-          python3 Pack/repack_boot.py boot_source_${{ env.DEVICE_NAME }}.img "$IMAGE_DIR" ares-${{ env.ROM_TEXT }}-$TIME-boot.img Pack/stock_dtb.bin 134217728
+          cp -v "$IMAGE_DIR/Image.gz" ./Image.gz || cp -v "$IMAGE_DIR/Image" ./Image
+          python3 Pack/repack_boot3.py boot_source_${{ env.DEVICE_NAME }}.img "$IMAGE_DIR" ares-${{ env.ROM_TEXT }}-$TIME-boot.img "" 134217728 || echo "repack skipped: will pack locally"
           echo "PACK_NAME=ares-${{ env.ROM_TEXT }}-$TIME-boot.img" >> $GITHUB_ENV
           rm -f boot_source_${{ env.DEVICE_NAME }}.img
-          ls -la *.img
+          ls -la *.img *.gz 2>/dev/null || true
 
       - name: Upload boot.img
         if: env.PACK_METHOD == 'MKBOOTIMG'
         uses: actions/upload-artifact@v4
         with:
           name: boot-${{ env.DEVICE_CODENAME }}-${{ env.KERNELSU_NAME }}
-          path: ${{ github.workspace }}/${{ env.PACK_NAME }}
+          path: |
+            ${{ github.workspace }}/${{ env.PACK_NAME }}
+            ${{ github.workspace }}/Image.gz
+          if-no-files-found: warn
 
       - name: Upload Build Artifacts For Boot Image
         if: env.PACK_METHOD == 'Anykernel3'
