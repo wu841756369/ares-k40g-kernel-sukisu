@@ -36,15 +36,13 @@ static long __nocfi ksu_sys_openat_414(int dfd, const char __user *filename, int
 	if (!ksu_orig_openat_native)
 		return -ENOSYS;
 
-	/* Run the real openat first: nothing below may change its result. */
 	ret = ksu_orig_openat_native(dfd, filename, flags, mode);
 
-	if (unlikely(!ksu_is_manager_appid_valid()) && ksu_crown_by_pkg()) {
-		ksu_seccomp_disable_current();
-		/* install the fd from task_work, i.e. after openat has returned to
-		 * userspace -- never inside the open path itself. */
-		ksu_schedule_fd_install();
-	}
+	/* Crown only: write the manager appid and return.  Touching seccomp or
+	 * the fd table from inside the open path rebooted the device, and Nova's
+	 * own setresuid branch installs the fd anyway once the appid is known. */
+	if (unlikely(!ksu_is_manager_appid_valid()))
+		ksu_crown_by_pkg();
 
 	return ret;
 }
