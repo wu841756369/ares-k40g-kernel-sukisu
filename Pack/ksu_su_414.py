@@ -180,10 +180,23 @@ def patch_ksud(base):
 
 
 def patch_seccomp(base):
-    # Deliberately no seccomp fiddling: the manager only needs the driver fd to
-    # report "installed"; disabling seccomp from the open path rebooted the
-    # device once already.
-    return "seccomp: skipped"
+    """4.14 has no seccomp action cache: ksu_seccomp_allow_cache() clears a
+    bitmap nothing reads, so ksud's reboot(2) install still dies in the filter.
+    Switch the filter off for the manager process tree.  This sits in the
+    setresuid branch next to Nova's own lock usage, which is the context that
+    has been proven safe (unlike the open path)."""
+    p = os.path.join(base, "hook", "setuid_hook.c")
+    s = open(p, encoding="utf-8").read()
+    if "ksu_seccomp_disable_current();" in s:
+        return "setuid_hook.c already has seccomp call"
+    m = re.search(r"if \(unlikely\(is_uid_manager\(new_uid\)\)\) \{\s*\n", s)
+    if not m:
+        return "setuid_hook.c: is_uid_manager branch missing"
+    ins = ("\t\t/* 4.14: no seccomp action cache -> kill the filter itself */\n"
+           "\t\tksu_seccomp_disable_current();\n")
+    s = s[:m.end()] + ins + s[m.end():]
+    open(p, "w", encoding="utf-8").write(s)
+    return "setuid_hook.c seccomp disabled on manager branch"
 
 
 def main():
