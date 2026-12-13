@@ -180,16 +180,10 @@ def patch_ksud(base):
 
 
 def patch_seccomp(base):
-    p = os.path.join(base, "hook", "setuid_hook.c")
-    s = open(p, encoding="utf-8").read()
-    if "ksu_seccomp_disable_current();" in s:
-        return "setuid_hook.c already has seccomp call"
-    m = re.search(r"if \(unlikely\(is_uid_manager\(new_uid\)\)\) \{\s*\n", s)
-    if not m:
-        return "setuid_hook.c: is_uid_manager branch missing"
-    s = s[:m.end()] + "\t\tksu_seccomp_disable_current();\n" + s[m.end():]
-    open(p, "w", encoding="utf-8").write(s)
-    return "setuid_hook.c seccomp on manager branch"
+    # Deliberately no seccomp fiddling: the manager only needs the driver fd to
+    # report "installed"; disabling seccomp from the open path rebooted the
+    # device once already.
+    return "seccomp: skipped"
 
 
 def main():
