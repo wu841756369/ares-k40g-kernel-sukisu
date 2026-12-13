@@ -29,6 +29,7 @@ Both parts are idempotent.
 Usage: ksu_bootstrap.py <path-to-drivers/kernelsu>
 """
 import os
+import re
 import sys
 
 MARK = "KSU_414_MANAGER_BOOTSTRAP"
@@ -41,6 +42,7 @@ HELPER = '''/* ==== {mark} ==== */
  */
 #include <linux/fs.h>
 #include <linux/jiffies.h>
+#include "ksu.h"
 #include "manager/throne_tracker.h"
 
 static unsigned long ksu_bootstrap_last_jiffy;
@@ -104,10 +106,12 @@ static long __nocfi ksu_sys_setresuid_414(uid_t ruid, uid_t euid, uid_t suid)
 
 '''
 
-INSTALL = '''	ksu_syscall_table_hook(__NR_setresuid, (syscall_fn_t)ksu_sys_setresuid_414,
-			       (syscall_fn_t *)&ksu_orig_setresuid_native);
-	pr_info("ksu bootstrap: setresuid native hook installed\\n");
+INSTALL = '''    ksu_syscall_table_hook(__NR_setresuid, (syscall_fn_t)ksu_sys_setresuid_414,
+                           (syscall_fn_t *)&ksu_orig_setresuid_native);
+    pr_info("ksu bootstrap: setresuid native hook installed\\n");
 '''
+
+INCLUDE = '#include "hook/setuid_hook.h"\n'
 
 
 def patch_setuid(base):
@@ -118,11 +122,14 @@ def patch_setuid(base):
     if MARK in s:
         return "setuid_hook.c already patched"
 
-    anchor = "int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)\n{\n"
-    if anchor not in s:
+    m = re.search(r"int ksu_handle_setresuid\(uid_t old_uid, uid_t new_uid\)\s*\{\s*\n", s)
+    if not m:
         return "setuid_hook.c: ksu_handle_setresuid anchor missing"
 
-    s = s.replace(anchor, HELPER.format(mark=MARK) + anchor + CALL, 1)
+    s = s[:m.start()] + HELPER.format(mark=MARK) + s[m.start():]
+    m = re.search(r"int ksu_handle_setresuid\(uid_t old_uid, uid_t new_uid\)\s*\{\s*\n", s)
+    s = s[:m.end()] + CALL + s[m.end():]
+
     open(p, "w", encoding="utf-8").write(s)
     return "setuid_hook.c patched"
 
@@ -135,16 +142,20 @@ def patch_ksud(base):
     if MARK in s:
         return "ksud_integration.c already patched"
 
-    anchor = "void __init ksu_ksud_init()\n{\n\tint ret;\n"
-    if anchor not in s:
+    if '#include "hook/setuid_hook.h"' not in s:
+        m = re.search(r'#include "hook/syscall_hook\.h"\n', s)
+        if m:
+            s = s[:m.end()] + INCLUDE + s[m.end():]
+
+    m = re.search(r"void __init ksu_ksud_init\(\)\s*\{\s*int ret;\s*\n", s)
+    if not m:
         return "ksud_integration.c: ksu_ksud_init anchor missing"
+    s = s[:m.start()] + HOOK.format(mark=MARK) + s[m.start():]
 
-    s = s.replace(anchor, HOOK.format(mark=MARK) + anchor, 1)
-
-    tail = "\tINIT_WORK(&stop_input_hook_work, do_stop_input_hook);\n}\n"
-    if tail not in s:
+    m2 = re.search(r"\n[ \t]*INIT_WORK\(&stop_input_hook_work, do_stop_input_hook\);\n[ \t]*\}\n", s)
+    if not m2:
         return "ksud_integration.c: ksu_ksud_init tail anchor missing"
-    s = s.replace(tail, "\tINIT_WORK(&stop_input_hook_work, do_stop_input_hook);\n" + INSTALL + "}\n", 1)
+    s = s[:m2.start()] + "\n    INIT_WORK(&stop_input_hook_work, do_stop_input_hook);\n" + INSTALL + "}\n" + s[m2.end():]
 
     open(p, "w", encoding="utf-8").write(s)
     return "ksud_integration.c patched"
