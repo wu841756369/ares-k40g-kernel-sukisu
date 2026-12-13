@@ -36,30 +36,43 @@ static int ksu_proc_cmdline(char *buf, int size)
 {{
 	struct mm_struct *mm = current->mm;
 	unsigned long len;
-	int ret = -EINVAL;
+	char *p;
 
-	if (!mm || !mm->arg_start)
+	if (!mm || !mm->arg_start || size < 2)
 		return -EINVAL;
 
-	/* arg_end is the end of argv+envp, usually several KB -- take the head. */
-	down_read(&mm->mmap_sem);
+	/* arg_end is the end of argv+envp, usually several KB -- take the head */
 	len = mm->arg_end - mm->arg_start;
+	if (!len)
+		return -EINVAL;
 	if (len > (unsigned long)size - 1)
 		len = (unsigned long)size - 1;
-	if (len && !copy_from_user(buf, (void __user *)mm->arg_start, len)) {{
-		buf[len] = 0;
-		ret = 0;
-	}}
-	up_read(&mm->mmap_sem);
-	return ret;
+
+	/*
+	 * Do NOT take mm->mmap_sem here: copy_from_user may fault on an unmapped
+	 * stack page and fault handling takes the write lock itself -- holding
+	 * the read lock deadlocks the process (watchdog rebooted the device).
+	 * strndup_user faults safely on its own.
+	 */
+	p = strndup_user((const char __user *)mm->arg_start, len);
+	if (IS_ERR(p))
+		return PTR_ERR(p);
+	strscpy(buf, p, size);
+	kfree(p);
+	return 0;
 }}
 
 bool ksu_crown_by_pkg(void)
 {{
+	static unsigned long ksu_crown_last;
 	char cmd[64];
 
 	if (ksu_is_manager_appid_valid())
 		return false;
+	/* openat is hot: probe at most 5 times a second */
+	if (time_before(jiffies, ksu_crown_last + HZ / 5))
+		return false;
+	ksu_crown_last = jiffies;
 	if (ksu_proc_cmdline(cmd, sizeof(cmd)))
 		return false;
 	if (!strstr(cmd, "sukisu"))
