@@ -27,18 +27,26 @@ BLOCK = '''/* ==== KSU_414_CROWN3 ==== */
  * once init.rc has been parsed.  So this is the only reliable place to learn
  * which uid is the manager at boot.
  */
-extern void ksu_crown_here(void);
-
 static long (*ksu_orig_openat_native)(int dfd, const char __user *filename, int flags, int mode);
 
 static long __nocfi ksu_sys_openat_414(int dfd, const char __user *filename, int flags, int mode)
 {
-	if (unlikely(!ksu_is_manager_appid_valid()))
-		ksu_crown_here();
+	long ret;
 
 	if (!ksu_orig_openat_native)
 		return -ENOSYS;
-	return ksu_orig_openat_native(dfd, filename, flags, mode);
+
+	/* Run the real openat first: nothing below may change its result. */
+	ret = ksu_orig_openat_native(dfd, filename, flags, mode);
+
+	if (unlikely(!ksu_is_manager_appid_valid()) && ksu_crown_by_pkg()) {
+		ksu_seccomp_disable_current();
+		/* install the fd from task_work, i.e. after openat has returned to
+		 * userspace -- never inside the open path itself. */
+		ksu_schedule_fd_install();
+	}
+
+	return ret;
 }
 /* ==== end KSU_414_CROWN3 ==== */
 
