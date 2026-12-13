@@ -41,13 +41,14 @@ static int ksu_proc_cmdline(char *buf, int size)
 	if (!mm || !mm->arg_start)
 		return -EINVAL;
 
+	/* arg_end is the end of argv+envp, usually several KB -- take the head. */
 	down_read(&mm->mmap_sem);
 	len = mm->arg_end - mm->arg_start;
-	if (len && len < (unsigned long)size) {{
-		if (!copy_from_user(buf, (void __user *)mm->arg_start, len)) {{
-			buf[len] = 0;
-			ret = 0;
-		}}
+	if (len > (unsigned long)size - 1)
+		len = (unsigned long)size - 1;
+	if (len && !copy_from_user(buf, (void __user *)mm->arg_start, len)) {{
+		buf[len] = 0;
+		ret = 0;
 	}}
 	up_read(&mm->mmap_sem);
 	return ret;
