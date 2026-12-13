@@ -462,6 +462,7 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_fd2.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_fd3.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_diag2.py drivers/kernelsu
+          python3 $GITHUB_WORKSPACE/Pack/ksu_uid_fallback.py drivers/kernelsu
           grep -n "ksu_orig_syscall_fn\|ksu_sys_execve_414\|ksu_crown_here" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -8
           grep -n "ksu_schedule_fd_install\|ksu_crown_by_comm\|ksu_seccomp_disable_current" drivers/kernelsu/supercall/supercall.c drivers/kernelsu/runtime/ksud_integration.c drivers/kernelsu/hook/setuid_hook.c | head -8
           grep -n "KSU_414_MANAGER_BOOTSTRAP\|ksu_try_bootstrap_manager\|ksu_sys_setresuid_414" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -8
