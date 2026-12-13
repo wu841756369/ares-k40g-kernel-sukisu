@@ -115,10 +115,12 @@ def patch_ksud(base):
 
     block = (
         '\n\t/* KSU_414_KSUD_FD: ksud cannot install the fd itself on 4.14\n'
-        '\t * (no seccomp action cache) -- hand it one before it runs. */\n'
-        '\tif (!strcmp(path, KSUD_PATH) &&\n'
-        '\t    (current_euid().val == 0 || is_manager()))\n'
+        '\t * (no seccomp action cache) -- unleash seccomp and hand it one. */\n'
+        '\tif (strstr(path, "ksud") &&\n'
+        '\t    (current_euid().val == 0 || is_manager())) {\n'
+        '\t\tksu_seccomp_disable_current();\n'
         '\t\tksu_schedule_fd_install();\n'
+        '\t}\n'
     )
     s = s[:ins] + block + s[ins:]
     open(p, "w", encoding="utf-8").write(s)
