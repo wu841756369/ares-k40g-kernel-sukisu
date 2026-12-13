@@ -42,12 +42,8 @@ void ksu_trace_setresuid(uid_t ruid, uid_t euid)
 
 void ksu_crown_here(void)
 {
-	if (!ksu_crown_by_pkg())
-		return;
-
-	pr_emerg("KSUCROWN ok uid=%d appid=%d\\n", current_uid().val, ksu_get_manager_appid());
-	ksu_seccomp_disable_current();
-	ksu_install_fd();
+	/* Crown only -- Nova's own is_uid_manager branch handles fd + seccomp. */
+	ksu_crown_by_pkg();
 }
 /* ==== end KSU_414_CROWN2 ==== */
 
