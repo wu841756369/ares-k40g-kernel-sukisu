@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Bootstrap the KSU manager on 4.14 builtin kernels without preinit/ksud.
+
+Why this is needed
+------------------
+On a pre-4.17 arm64 tree Nova expects the manager to obtain the KSU driver fd
+before it can answer any ioctl.  The fd is installed by the kernel when a
+process setresuid()s to the *manager* uid, but the manager uid itself is only
+learned from ``track_throne()`` -- which upstream runs from the ksud boot
+chain (preinit runner -> ksud -> ioctl).  On this device that chain either
+panics (preinit runner swapped into PID 1) or never runs (preinit disabled),
+so ``ksu_manager_appid`` stays KSU_INVALID_APPID forever:
+
+  * is_uid_manager() is always false        -> no fd is ever installed
+  * the app scans /proc/self/fd, finds no   -> manager shows "not installed"
+
+This script closes the loop inside the kernel:
+
+1. ``ksu_try_bootstrap_manager()`` lazily runs ``track_throne(false)`` from the
+   setresuid path once /data is mounted (it opens /data/system/packages.list as
+   a readiness probe).  That reads the manager package + its signing cert and
+   calls ksu_set_manager_appid().
+2. ``__NR_setresuid`` is patched in sys_call_table to a native-argument
+   trampoline so the check also works when the sys_enter tracepoint /
+   dispatcher path is unavailable on 4.14.
+
+Both parts are idempotent.
+
+Usage: ksu_bootstrap.py <path-to-drivers/kernelsu>
+"""
+import os
+import sys
+
+MARK = "KSU_414_MANAGER_BOOTSTRAP"
+
+HELPER = '''/* ==== {mark} ==== */
+/*
+ * 4.14 builtin: learn the manager uid from /data/system/packages.list as soon
+ * as /data is visible, so setresuid() can install the KSU fd afterwards.
+ * Without this the fd is never installed and the app reports "not installed".
+ */
+#include <linux/fs.h>
+#include <linux/jiffies.h>
+#include "manager/throne_tracker.h"
+
+static unsigned long ksu_bootstrap_last_jiffy;
+
+static void ksu_try_bootstrap_manager(void)
+{{
+	struct file *probe;
+
+	if (unlikely(ksu_is_manager_appid_valid()))
+		return;
+	if (time_before(jiffies, ksu_bootstrap_last_jiffy + HZ / 5))
+		return;
+	ksu_bootstrap_last_jiffy = jiffies;
+
+	if (!ksu_cred)
+		return;
+
+	/* /data must be mounted (post-fs-data or later) before this can work. */
+	probe = filp_open("/data/system/packages.list", O_RDONLY, 0);
+	if (IS_ERR(probe))
+		return;
+	filp_close(probe, NULL);
+
+	track_throne(false);
+
+	pr_info("ksu bootstrap: manager appid=%d (%s)\\n", ksu_get_manager_appid(),
+		ksu_is_manager_appid_valid() ? "ok" : "invalid");
+}}
+/* ==== end {mark} ==== */
+
+'''
+
+CALL = '''	ksu_try_bootstrap_manager();
+
+'''
+
+HOOK = '''/* ==== {mark} ==== */
+/*
+ * Native setresuid trampoline.  Reached either directly from sys_call_table
+ * (installed by ksu_ksud_init) or through ksu_call_orig_syscall() when the
+ * dispatcher already routed the call, so native argument order is guaranteed.
+ */
+static long (*ksu_orig_setresuid_native)(uid_t, uid_t, uid_t);
+
+static long __nocfi ksu_sys_setresuid_414(uid_t ruid, uid_t euid, uid_t suid)
+{{
+	uid_t old_uid = current_uid().val;
+	long ret;
+
+	if (!ksu_orig_setresuid_native)
+		return -ENOSYS;
+
+	ret = ksu_orig_setresuid_native(ruid, euid, suid);
+	if (ret < 0)
+		return ret;
+
+	ksu_handle_setresuid(old_uid, current_uid().val);
+	return ret;
+}}
+/* ==== end {mark} ==== */
+
+'''
+
+INSTALL = '''	ksu_syscall_table_hook(__NR_setresuid, (syscall_fn_t)ksu_sys_setresuid_414,
+			       (syscall_fn_t *)&ksu_orig_setresuid_native);
+	pr_info("ksu bootstrap: setresuid native hook installed\\n");
+'''
+
+
+def patch_setuid(base):
+    p = os.path.join(base, "hook", "setuid_hook.c")
+    if not os.path.exists(p):
+        return "setuid_hook.c not found"
+    s = open(p, encoding="utf-8").read()
+    if MARK in s:
+        return "setuid_hook.c already patched"
+
+    anchor = "int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)\n{\n"
+    if anchor not in s:
+        return "setuid_hook.c: ksu_handle_setresuid anchor missing"
+
+    s = s.replace(anchor, HELPER.format(mark=MARK) + anchor + CALL, 1)
+    open(p, "w", encoding="utf-8").write(s)
+    return "setuid_hook.c patched"
+
+
+def patch_ksud(base):
+    p = os.path.join(base, "runtime", "ksud_integration.c")
+    if not os.path.exists(p):
+        return "ksud_integration.c not found"
+    s = open(p, encoding="utf-8").read()
+    if MARK in s:
+        return "ksud_integration.c already patched"
+
+    anchor = "void __init ksu_ksud_init()\n{\n\tint ret;\n"
+    if anchor not in s:
+        return "ksud_integration.c: ksu_ksud_init anchor missing"
+
+    s = s.replace(anchor, HOOK.format(mark=MARK) + anchor, 1)
+
+    tail = "\tINIT_WORK(&stop_input_hook_work, do_stop_input_hook);\n}\n"
+    if tail not in s:
+        return "ksud_integration.c: ksu_ksud_init tail anchor missing"
+    s = s.replace(tail, "\tINIT_WORK(&stop_input_hook_work, do_stop_input_hook);\n" + INSTALL + "}\n", 1)
+
+    open(p, "w", encoding="utf-8").write(s)
+    return "ksud_integration.c patched"
+
+
+def main():
+    base = sys.argv[1] if len(sys.argv) > 1 else "drivers/kernelsu"
+    print(patch_setuid(base))
+    print(patch_ksud(base))
+
+
+if __name__ == "__main__":
+    main()
