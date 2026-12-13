@@ -125,6 +125,36 @@ CALLSITE_FILES = (
     "preinit/preinit.c",
 )
 
+# kprobe targets are resolved by name; 4.14 has no __arm64_sys_* stubs.
+ARCH_SYMBOLS = (
+    ('#define REBOOT_SYMBOL "__arm64_sys_reboot"',
+     '#define REBOOT_SYMBOL "sys_reboot" /* 4.14: pre-syscall-wrapper symbol */'),
+    ('#define SYS_READ_SYMBOL "__arm64_sys_read"',
+     '#define SYS_READ_SYMBOL "sys_read"'),
+    ('#define SYS_EXECVE_SYMBOL "__arm64_sys_execve"',
+     '#define SYS_EXECVE_SYMBOL "sys_execve"'),
+    ('#define SYS_FSTAT_SYMBOL "__arm64_sys_newfstat"',
+     '#define SYS_FSTAT_SYMBOL "sys_newfstat"'),
+)
+
+
+def patch_arch_symbols(base):
+    p = os.path.join(base, "include", "arch.h")
+    if not os.path.exists(p):
+        print("include/arch.h: missing, skip")
+        return
+    s = open(p, encoding="utf-8").read()
+    if '#define REBOOT_SYMBOL "sys_reboot"' in s:
+        print("include/arch.h: already patched")
+        return
+    n = 0
+    for old, new in ARCH_SYMBOLS:
+        if old in s:
+            s = s.replace(old, new, 1)
+            n += 1
+    open(p, "w", encoding="utf-8").write(s)
+    print("include/arch.h: %d symbol name(s) rewritten for 4.14" % n)
+
 
 def patch_header(base):
     p = os.path.join(base, "hook", "syscall_hook.h")
@@ -245,6 +275,7 @@ def main():
     if not os.path.isdir(base):
         raise SystemExit("kernelsu source not found: " + base)
     print("== nova 4.14 arm64 syscall-calling-convention fixups")
+    patch_arch_symbols(base)
     patch_header(base)
     patch_arm64_hook(base)
     patch_ksud(base)
