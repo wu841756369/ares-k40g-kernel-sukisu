@@ -42,11 +42,13 @@ NEW = (
     "\t * Nova installs the driver fd.  Turn the filter off for this task\n"
     "\t * (and its children) so ksud's reboot(2) reaches the kprobe.\n"
     "\t */\n"
+    "#ifdef CONFIG_SECCOMP\n"
     "\tif (current->seccomp.mode == SECCOMP_MODE_FILTER) {\n"
     "\t\tcurrent->seccomp.mode = SECCOMP_MODE_DISABLED;\n"
     "\t\tpr_emerg(\"ksu: seccomp off for manager pid=%d uid=%d\\n\",\n"
     "\t\t\t current->pid, current_uid().val);\n"
     "\t}\n"
+    "#endif\n"
     "\t/* ==== end KSU_414_SECCOMP_OFF_UID ==== */\n"
 )
 
