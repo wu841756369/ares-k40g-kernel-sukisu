@@ -223,9 +223,11 @@ def patch_defs(base):
         print("FATAL: ksu_ksud_init anchor missing")
         sys.exit(1)
     s = s[:i] + DEFS_BLOCK + s[i:]
-    if "#include <linux/kernel.h>" not in s:
-        s = s.replace('#include "runtime/ksud.h"\n',
-                      '#include <linux/kernel.h>\n#include "runtime/ksud.h"\n', 1)
+    for inc in ("#include <linux/kernel.h>", "#include <linux/mount.h>",
+                "#include <linux/namei.h>", "#include <linux/fs.h>"):
+        if inc not in s:
+            s = s.replace('#include "runtime/ksud.h"\n',
+                          inc + '\n#include "runtime/ksud.h"\n', 1)
     open(p, "w", encoding="utf-8").write(s)
     print("ksud_integration.c: susfs glue symbols added")
 
