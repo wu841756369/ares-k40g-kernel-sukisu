@@ -60,6 +60,12 @@ def main():
         print("ksud_integration.c already patched")
         return
 
+    if "#include <linux/thread_info.h>" not in s:
+        s = s.replace('#include <linux/kprobes.h>\n',
+                      '#include <linux/kprobes.h>\n'
+                      '#include <linux/thread_info.h>\n'
+                      '#include <linux/sched/signal.h>\n', 1)
+
     i = s.find("void __init ksu_ksud_init()")
     if i < 0:
         print("ksud_integration.c: ksu_ksud_init not found")
