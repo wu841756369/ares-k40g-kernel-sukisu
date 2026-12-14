@@ -645,6 +645,10 @@ jobs:
           patch -p1 --forward < susfs_50_fix_4.14.patch || true
           echo "--- remaining rejects after fixup ---"
           find . -name "*.rej" | head -20
+          echo "--- fdinfo.c 90..175 ---"
+          sed -n '90,175p' fs/notify/fdinfo.c
+          echo "--- reject files ---"
+          for f in $(find . -name "*.rej" | head -5); do echo "== $f"; cat "$f"; done
 
       - name: Patch Kernel of Re:Kernel
         if: env.REKERNEL_ENABLE == 'true'
