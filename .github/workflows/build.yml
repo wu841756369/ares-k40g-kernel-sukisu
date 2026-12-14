@@ -650,6 +650,14 @@ jobs:
           echo "--- reject files ---"
           for f in $(find . -name "*.rej" | head -5); do echo "== $f"; cat "$f"; done
 
+      - name: Repair SUSFS 4.14 patch fallout
+        if: env.SUSFS_ENABLE == 'true'
+        shell: bash
+        run: |
+          cd $GITHUB_WORKSPACE/device_kernel
+          python3 $GITHUB_WORKSPACE/Pack/susfs_repair.py .
+          grep -n "u32 mask" fs/notify/fdinfo.c | head -4
+
       - name: Patch Kernel of Re:Kernel
         if: env.REKERNEL_ENABLE == 'true'
         run: |
