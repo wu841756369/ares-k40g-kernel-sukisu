@@ -27,9 +27,10 @@ MARK = "KSU_414_SECCOMP_RP"
 
 BLOCK = '''/* ==== KSU_414_SECCOMP_RP ==== */
 /*
- * 4.14's seccomp_run_filters() has no action cache, so Nova's bitmap-based
- * release is dead code here.  Judge-time interception instead: let reboot(2)
- * through from the manager uid so ksud's install magic reaches the kernel.
+ * seccomp_run_filters() is static and gets inlined into __secure_computing()
+ * (register_kretprobe found no such symbol, and the device still logged
+ * "blocked by seccomp").  Hook the exported entry point instead and force its
+ * verdict to 0 (allow) when the syscall is __NR_reboot from the manager uid.
  */
 struct ksu_sec_rp {
 	u32 nr;
@@ -56,13 +57,14 @@ static int ksu_sec_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 	if (!ksu_is_manager_appid_valid() || appid != (int)ksu_get_manager_appid())
 		return 0;
 
-	/* verdict := ALLOW */
-	regs->regs[0] = SECCOMP_RET_ALLOW;
+	/* __secure_computing() returns -1 when the filter wants the task killed;
+	 * 0 means "carry on".  Force 0 for reboot only. */
+	regs->regs[0] = 0;
 	return 0;
 }
 
 static struct kretprobe ksu_sec_krp = {
-	.kp.symbol_name = "seccomp_run_filters",
+	.kp.symbol_name = "__secure_computing",
 	.entry_handler = ksu_sec_entry,
 	.handler = ksu_sec_ret,
 	.data_size = sizeof(struct ksu_sec_rp),
