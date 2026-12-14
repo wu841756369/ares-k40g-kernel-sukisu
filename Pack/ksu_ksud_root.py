@@ -108,17 +108,15 @@ static void ksu_queue_ksud_root(void)
 }
 
 /*
- * apply_kernelsu_rules() takes policy_mutex and allocates, so it can only run
- * in process context.  Do it once, from a workqueue, the first time a manager
- * process execs - SELinux policy is guaranteed to be loaded by then.
+ * apply_kernelsu_rules() MUST NOT be called on this tree: Nova's sepolicy
+ * surgery assumes the 5.10+ policydb layout, and on 4.14 it faults inside
+ * add_type()/ksu_type() (do_mem_abort from a workqueue -> panic).  Permissive
+ * alone is enough: a uid-0 process may write /data/adb whatever its domain.
  */
 static void ksu_late_sel_work_fn(struct work_struct *w)
 {
-	apply_kernelsu_rules();
-	cache_sid();
-	setup_ksu_cred();
 	setenforce(false);
-	pr_emerg("ksu: late selinux applied, enforce=%d\\n", (int)getenforce());
+	pr_emerg("ksu: late selinux permissive, enforce=%d\\n", (int)getenforce());
 }
 
 static DECLARE_WORK(ksu_late_sel_work, ksu_late_sel_work_fn);
