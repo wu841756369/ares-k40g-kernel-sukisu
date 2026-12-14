@@ -465,12 +465,13 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_uid_fallback.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_seccomp_off_uid.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_fd_log.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_seccomp_rp.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_execve_probe.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_execve_kprobe.py drivers/kernelsu
-          grep -q "KSU_414_SECCOMP_OFF_UID" drivers/kernelsu/hook/setuid_hook.c || { echo "FATAL: seccomp-off patch missing"; exit 1; }
-          grep -n "REBOOT_SYMBOL\|SYS_EXECVE_SYMBOL" drivers/kernelsu/include/arch.h | head -6
-          grep -n "seccomp.mode == SECCOMP_MODE_FILTER" drivers/kernelsu/hook/setuid_hook.c | head -3
+          python3 $GITHUB_WORKSPACE/Pack/ksu_seccomp_clear_exec.py drivers/kernelsu
+          grep -q "KSU_414_SECCOMP_OFF_UID" drivers/kernelsu/hook/setuid_hook.c || { echo "FATAL: seccomp TIF patch missing"; exit 1; }
+          grep -q "KSU_414_SECCOMP_CLEAR_EXEC" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: exec seccomp patch missing"; exit 1; }
+          grep -q "SECCOMP_MODE_DISABLED" drivers/kernelsu/hook/setuid_hook.c && echo "WARN: DISABLED still referenced" || true
+          grep -n "test_tsk_thread_flag\|clear_tsk_thread_flag" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -6
           grep -n "ksu_schedule_fd_install\|ksu_crown_by_comm\|ksu_seccomp_disable_current" drivers/kernelsu/supercall/supercall.c drivers/kernelsu/runtime/ksud_integration.c drivers/kernelsu/hook/setuid_hook.c | head -8
           grep -n "KSU_414_MANAGER_BOOTSTRAP\|ksu_try_bootstrap_manager\|ksu_sys_setresuid_414" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -8
           grep -n "ksu_diag_start\|KSU_414_DIAG" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -6
