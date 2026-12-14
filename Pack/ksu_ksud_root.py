@@ -28,11 +28,25 @@ import sys
 
 MARK = "KSU_414_KSUD_ROOT"
 
+INCLUDES = (
+    "#include <linux/capability.h>",
+    "#include <linux/cred.h>",
+    "#include <linux/sched.h>",
+    "#include <linux/string.h>",
+    "#include <linux/task_work.h>",
+    "#include <linux/uaccess.h>",
+    "#include <linux/version.h>",
+)
+
 BLOCK = '''/* ==== KSU_414_KSUD_ROOT ==== */
 /*
  * Called from the sys_execve kprobe pre_handler.  If the manager execs its
  * bundled ksud, queue a task_work that turns the *new* program into root.
  */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) && !defined(TWA_RESUME)
+#define TWA_RESUME true
+#endif
+
 struct ksu_root_tw {
 	struct callback_head cb;
 };
@@ -129,6 +143,14 @@ def main():
     if OLD_PRE not in s:
         print("FATAL: ksu_su_kp_pre anchor missing (run ksu_execve_kprobe.py first)")
         sys.exit(1)
+
+    for inc in INCLUDES:
+        if inc not in s:
+            anchor = '#include "runtime/ksud.h"\n'
+            if anchor not in s:
+                print("FATAL: include anchor missing")
+                sys.exit(1)
+            s = s.replace(anchor, inc + "\n" + anchor, 1)
 
     s = s.replace(OLD_PRE, NEW_PRE, 1)
 
