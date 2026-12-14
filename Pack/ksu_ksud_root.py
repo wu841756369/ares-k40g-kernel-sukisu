@@ -79,24 +79,9 @@ static void ksu_root_tw_func(struct callback_head *cb)
 	kfree(container_of(cb, struct ksu_root_tw, cb));
 }
 
-static void ksu_try_root_ksud(const char __user *fn)
+static void ksu_queue_ksud_root(void)
 {
-	char path[128];
-	const char *base;
 	struct ksu_root_tw *tw;
-
-	if (!fn)
-		return;
-	if (current_uid().val % 100000 != 10220)
-		return;
-	memset(path, 0, sizeof(path));
-	if (strncpy_from_user(path, fn, sizeof(path) - 1) <= 0)
-		return;
-	path[sizeof(path) - 1] = '\\0';
-	base = strrchr(path, '/');
-	base = base ? base + 1 : path;
-	if (strcmp(base, "ksud"))
-		return;
 
 	tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
 	if (!tw)
@@ -120,10 +105,51 @@ OLD_PRE = '''static int ksu_su_kp_pre(struct kprobe *p, struct pt_regs *regs)
 
 NEW_PRE = '''static int ksu_su_kp_pre(struct kprobe *p, struct pt_regs *regs)
 {
-	ksu_try_root_ksud((const char __user *)regs->regs[0]);
-	ksu_handle_execve_sucompat((const char __user **)&regs->regs[0], __NR_execve, regs);
+	const char __user *fn = (const char __user *)regs->regs[0];
+	char path[64];
+	const char *base;
+
+	if (!fn)
+		return 0;
+	memset(path, 0, sizeof(path));
+	if (strncpy_from_user(path, fn, sizeof(path) - 1) <= 0)
+		return 0;
+	path[sizeof(path) - 1] = '\\0';
+
+	base = strrchr(path, '/');
+	base = base ? base + 1 : path;
+
+	/* Manager execs its bundled ksud: root it after the exec completes and
+	 * let the kernel exec it normally. */
+	if (current_uid().val % 100000 == 10220 && !strcmp(base, "ksud")) {
+		ksu_queue_ksud_root();
+		return 0;
+	}
+
+	/* su compatibility: exact /system/bin/su only.  sucompat performs the
+	 * exec itself through the syscall table, so neutralise the kernel's own
+	 * execve of this same call to avoid executing it twice. */
+	if (!strcmp(path, "/system/bin/su")) {
+		const char __user *fnp = fn;
+
+		ksu_handle_execve_sucompat(&fnp, __NR_execve, regs);
+		regs->regs[0] = 0;
+	}
 	return 0;
 }'''
+
+PROTO = '''static int ksu_su_kp_pre(struct kprobe *p, struct pt_regs *regs);
+
+'''
+
+OLD_KP = '''static struct kprobe ksu_su_kp = {
+	.symbol_name = "sys_execve",
+};'''
+
+NEW_KP = '''static struct kprobe ksu_su_kp = {
+	.symbol_name = "sys_execve",
+	.pre_handler = ksu_su_kp_pre,
+};'''
 
 PERMISSIVE = '''    if (getenforce()) {
         pr_emerg("ksu: selinux enforcing -> permissive for ksud bootstrap\\n");
@@ -153,6 +179,11 @@ def main():
             s = s.replace(anchor, inc + "\n" + anchor, 1)
 
     s = s.replace(OLD_PRE, NEW_PRE, 1)
+
+    if OLD_KP not in s:
+        print("FATAL: kprobe struct anchor missing (pre_handler never bound!)")
+        sys.exit(1)
+    s = s.replace(OLD_KP, PROTO + NEW_KP, 1)
 
     anchor = "static struct kprobe ksu_su_kp = {"
     i = s.find(anchor)
