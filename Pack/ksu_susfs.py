@@ -103,6 +103,61 @@ config KSU_SUSFS_OPEN_REDIRECT
 endmenu
 '''
 
+DEFS_BLOCK = '''/* ==== KSU_SUSFS_WIRE ==== */
+/*
+ * Symbols fs/susfs.c and the patched fs/namespace.c expect from KernelSU.
+ * Stock KernelSU provides them from core_hook.c, which Nova does not have.
+ */
+#ifdef CONFIG_KSU_SUSFS
+extern int path_umount(struct path *path, int flags);
+
+bool susfs_is_current_ksu_domain(void);
+bool susfs_is_current_zygote_domain(void);
+void susfs_try_umount_all(uid_t uid);
+void ksu_try_umount(const char *mnt, bool check_mnt, uid_t uid);
+
+bool susfs_is_current_ksu_domain(void)
+{
+	return is_ksu_domain();
+}
+
+bool susfs_is_current_zygote_domain(void)
+{
+	return is_zygote(current_cred());
+}
+
+void ksu_try_umount(const char *mnt, bool check_mnt, uid_t uid)
+{
+	struct path path;
+
+	(void)uid;
+	if (!mnt || !mnt[0])
+		return;
+	if (kern_path(mnt, 0, &path))
+		return;
+	if (check_mnt && path.dentry != path.mnt->mnt_root) {
+		path_put(&path);
+		return;
+	}
+	path_umount(&path, 0);
+}
+
+void susfs_try_umount_all(uid_t uid)
+{
+	static const char *const paths[] = {
+		"/system", "/system_ext", "/vendor", "/product", "/odm",
+		"/data/adb/modules", "/debug_ramdisk",
+	};
+	int i;
+
+	for (i = 0; i < (int)ARRAY_SIZE(paths); i++)
+		ksu_try_umount(paths[i], false, uid);
+}
+#endif
+/* ==== end KSU_SUSFS_WIRE ==== */
+
+'''
+
 INIT_BLOCK = '''	/* ==== KSU_SUSFS_WIRE ==== */
 #ifdef CONFIG_KSU_SUSFS
 	susfs_init();
@@ -156,6 +211,25 @@ def patch_kconfig(base):
     print("Kconfig: susfs menu added")
 
 
+def patch_defs(base):
+    p = os.path.join(base, "runtime", "ksud_integration.c")
+    s = open(p, encoding="utf-8").read()
+    if "susfs_is_current_ksu_domain" in s:
+        print("ksud_integration.c already has susfs glue")
+        return
+    anchor = "void __init ksu_ksud_init()"
+    i = s.find(anchor)
+    if i < 0:
+        print("FATAL: ksu_ksud_init anchor missing")
+        sys.exit(1)
+    s = s[:i] + DEFS_BLOCK + s[i:]
+    if "#include <linux/kernel.h>" not in s:
+        s = s.replace('#include "runtime/ksud.h"\n',
+                      '#include <linux/kernel.h>\n#include "runtime/ksud.h"\n', 1)
+    open(p, "w", encoding="utf-8").write(s)
+    print("ksud_integration.c: susfs glue symbols added")
+
+
 def patch_init(base):
     p = os.path.join(base, "runtime", "ksud_integration.c")
     s = open(p, encoding="utf-8").read()
@@ -202,6 +276,7 @@ def patch_extension(base):
 def main():
     base = sys.argv[1] if len(sys.argv) > 1 else "drivers/kernelsu"
     patch_kconfig(base)
+    patch_defs(base)
     patch_init(base)
     patch_extension(base)
 
