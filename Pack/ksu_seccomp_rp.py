@@ -45,17 +45,28 @@ static int ksu_sec_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 	return 0;
 }
 
+static int ksu_sec_hits;
+
 static int ksu_sec_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
 	struct ksu_sec_rp *d = (struct ksu_sec_rp *)ri->data;
 	int appid;
+	bool ok;
 
 	if (d->nr != __NR_reboot)
 		return 0;
 
 	appid = (int)(current_uid().val % KSU_PER_USER_RANGE);
-	if (!ksu_is_manager_appid_valid() || appid != (int)ksu_get_manager_appid())
+	ok = current_uid().val == 0 ||
+	     (ksu_is_manager_appid_valid() && appid == (int)ksu_get_manager_appid());
+	if (!ok)
 		return 0;
+
+	if (ksu_sec_hits < 5) {
+		ksu_sec_hits++;
+		pr_emerg("KSUKRET| hit uid=%d comm=%s nr=%u appid=%d\n", current_uid().val, current->comm,
+			 d->nr, appid);
+	}
 
 	/* __secure_computing() returns -1 when the filter wants the task killed;
 	 * 0 means "carry on".  Force 0 for reboot only. */
@@ -70,6 +81,13 @@ static struct kretprobe ksu_sec_krp = {
 	.data_size = sizeof(struct ksu_sec_rp),
 	.maxactive = 32,
 };
+
+int ksu_sec_krp_ok(void)
+{
+	return ksu_sec_krp.kp.addr != NULL;
+}
+
+
 /* ==== end KSU_414_SECCOMP_RP ==== */
 
 '''
