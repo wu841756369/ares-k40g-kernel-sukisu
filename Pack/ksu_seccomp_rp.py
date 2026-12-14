@@ -45,8 +45,6 @@ static int ksu_sec_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 	return 0;
 }
 
-static int ksu_sec_hits;
-
 static int ksu_sec_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
 	struct ksu_sec_rp *d = (struct ksu_sec_rp *)ri->data;
@@ -61,12 +59,6 @@ static int ksu_sec_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 	     (ksu_is_manager_appid_valid() && appid == (int)ksu_get_manager_appid());
 	if (!ok)
 		return 0;
-
-	if (ksu_sec_hits < 5) {
-		ksu_sec_hits++;
-		pr_emerg("KSUKRET| hit uid=%d comm=%s nr=%u appid=%d\n", current_uid().val, current->comm,
-			 d->nr, appid);
-	}
 
 	/* __secure_computing() returns -1 when the filter wants the task killed;
 	 * 0 means "carry on".  Force 0 for reboot only. */
