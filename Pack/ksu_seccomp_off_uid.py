@@ -1,27 +1,30 @@
 #!/usr/bin/env python3
-"""Switch seccomp off for the manager task only, at the exact moment it is
-crowned.
+"""Switch seccomp off for the manager process (all of its threads) the moment
+it is crowned.
 
-Root cause chain now fully visible in a bugreport:
+Root cause chain, straight from a bugreport:
 
   10220 6721 I KernelSU: ksud::cli: command: Debug { command: Su ... }
-  10220 6721 E KernelSU: ksud::ksucalls: KernelSU driver install syscall
-                          was blocked by seccomp
+  10220 6721 E KernelSU: ksucalls: KernelSU driver install syscall was blocked
+                          by seccomp
   10220 6721 E KernelSU: ksud::cli: Error: could not retrieve kernelsu driver fd
 
-Nova installs its driver fd from a kprobe on reboot(2) -- ksud calls
+Nova installs its driver fd from a kprobe on reboot(2): ksud calls
 reboot(0xDEADBEEF, 0xCAFEBABE, 0, &fd).  Android's app seccomp policy traps
-reboot(2) before the syscall ever reaches the kernel's do_syscall path, so the
-kprobe never runs and ksud dies with "could not retrieve kernelsu driver fd".
-That happens after crowning, which is why the manager can report "working"
-while every root request fails.
+reboot(2) before the syscall reaches the kernel's do_syscall path, so the probe
+never runs and ksud aborts with "could not retrieve kernelsu driver fd".  This
+happens *after* crowning, which is why the manager can show "working" while
+every root request fails.
 
-Disabling the filter is the only lever that does not need the syscall to get
-through first.  The earlier attempt at this rebooted the device because it ran
-in the openat hook for arbitrary processes; here it is pinned to the crowned
-manager task (uid 10220) and executes at most once per task, since the mode is
-already DISABLED afterwards.  Child processes (ksud) inherit the mode through
-copy_seccomp(), so ksud's reboot(2) reaches the kprobe.
+The filter has to go, because nothing about the filter can be negotiated from
+inside the syscall it is blocking.  Two details matter:
+
+  * Pin it to uid 10220 at crown time.  Doing this in the openat hook for
+    arbitrary processes is what rebooted the device twice before.
+  * Patch *every thread* of the process, not just -current.  Android apps are
+    multithreaded; ksud is forked by whichever thread runs the command, and a
+    child only inherits the mode of the thread that forked it.  A single-thread
+    patch would still leave most forks filtered.
 
 Idempotent.  Run after ksu_uid_fallback.py.
 
@@ -39,14 +42,25 @@ NEW = (
     "\t/* ==== KSU_414_SECCOMP_OFF_UID ==== */\n"
     "\t/*\n"
     "\t * Android's app seccomp policy traps reboot(2), which is exactly how\n"
-    "\t * Nova installs the driver fd.  Turn the filter off for this task\n"
-    "\t * (and its children) so ksud's reboot(2) reaches the kprobe.\n"
+    "\t * Nova installs the driver fd.  Drop the filter for this whole process\n"
+    "\t * so ksud's reboot(2) reaches the kprobe.  Every thread is patched:\n"
+    "\t * a forked child only inherits the mode of the thread that forked it.\n"
     "\t */\n"
     "#ifdef CONFIG_SECCOMP\n"
-    "\tif (current->seccomp.mode == SECCOMP_MODE_FILTER) {\n"
-    "\t\tcurrent->seccomp.mode = SECCOMP_MODE_DISABLED;\n"
-    "\t\tpr_emerg(\"ksu: seccomp off for manager pid=%d uid=%d\\n\",\n"
-    "\t\t\t current->pid, current_uid().val);\n"
+    "\t{\n"
+    "\t\tstruct task_struct *t;\n"
+    "\t\tint off = 0;\n"
+    "\t\trcu_read_lock();\n"
+    "\t\tfor_each_thread(current, t) {\n"
+    "\t\t\tif (t->seccomp.mode == SECCOMP_MODE_FILTER) {\n"
+    "\t\t\t\tt->seccomp.mode = SECCOMP_MODE_DISABLED;\n"
+    "\t\t\t\toff++;\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t\trcu_read_unlock();\n"
+    "\t\tif (off)\n"
+    "\t\t\tpr_emerg(\"ksu: seccomp off, tgid=%d threads=%d uid=%d\\n\",\n"
+    "\t\t\t\t current->tgid, off, current_uid().val);\n"
     "\t}\n"
     "#endif\n"
     "\t/* ==== end KSU_414_SECCOMP_OFF_UID ==== */\n"
@@ -74,7 +88,7 @@ def main():
         return
     s = s.replace(OLD, NEW, 1)
     open(p, "w", encoding="utf-8").write(s)
-    print("setuid_hook.c: seccomp-off at manager crown installed")
+    print("setuid_hook.c: seccomp-off (all threads) at manager crown installed")
 
 
 if __name__ == "__main__":
