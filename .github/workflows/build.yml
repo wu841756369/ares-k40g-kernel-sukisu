@@ -470,6 +470,7 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_seccomp_clear_exec.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_reboot_kp_regs.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_root.py drivers/kernelsu
+          python3 $GITHUB_WORKSPACE/Pack/ksu_susfs.py drivers/kernelsu
           grep -q "KSU_414_SECCOMP_OFF_UID" drivers/kernelsu/hook/setuid_hook.c || { echo "FATAL: seccomp TIF patch missing"; exit 1; }
           grep -q "KSU_414_SECCOMP_CLEAR_EXEC" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: exec seccomp patch missing"; exit 1; }
           grep -q "SECCOMP_MODE_DISABLED" drivers/kernelsu/hook/setuid_hook.c && echo "WARN: DISABLED still referenced" || true
