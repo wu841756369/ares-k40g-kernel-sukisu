@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the manager's ksud run as uid 0, and relax SELinux so it can bootstrap.
+"""Root the manager's bundled daemon and fix the SELinux side of it.
 
 Why: this ROM never runs ksud at boot.  KernelSU normally injects
 
@@ -12,14 +12,22 @@ forever on the superuser page:
 
     ksud::cli: Error: /data/adb/ksu/ is not a regular directory
 
-So do the root escape ourselves at the only moment we control: when the manager
-(uid 10220) execs its bundled ksud.  A task_work callback fires on the exit to
-userspace of that execve, i.e. inside the freshly exec'd ksud, and rewrites its
-creds to root with full capabilities.
+Facts taken from the device (bugreport 2026-12-14 20:38):
 
-SELinux stays untrusted_app for that process, which cannot write /data/adb, so
-enforcing is switched off while bootstrapping (logged loudly).  That is enough
-for ksud to create /data/adb/ksu and persist the allow list.
+  * the manager does NOT exec ".../files/ksud"; the bundled daemon is a
+    randomly renamed binary, observed as ".../files/liblaapkjdiji.so"
+    (task comm "liblaapkjdiji.s").  Matching on basename "ksud" therefore never
+    fired.  Match the package directory instead.
+
+  * "KernelSU: security_secctx_to_secid u:r:ksu:s0 -> sid: 0, error: -22" and
+    "transive domain failed." mean the device sepolicy has no ksu type at all:
+    apply_kernelsu_rules() ran at ~2.2s, before SELinux policy was loaded, so it
+    silently did nothing.  Re-apply it once from a workqueue, when a manager
+    process actually execs (policy is loaded by then).
+
+  * "getenforce" still reported Enforcing: the init-time setenforce(false) was
+    overwritten when the policy was loaded.  Re-assert it from the same
+    workqueue and on every manager exec, which is idempotent and cheap.
 
 Usage: ksu_ksud_root.py <path-to-drivers/kernelsu>
 """
@@ -29,6 +37,7 @@ import sys
 MARK = "KSU_414_KSUD_ROOT"
 
 INCLUDES = (
+    "#include <linux/atomic.h>",
     "#include <linux/capability.h>",
     "#include <linux/cred.h>",
     "#include <linux/sched.h>",
@@ -36,12 +45,14 @@ INCLUDES = (
     "#include <linux/task_work.h>",
     "#include <linux/uaccess.h>",
     "#include <linux/version.h>",
+    "#include <linux/workqueue.h>",
 )
 
 BLOCK = '''/* ==== KSU_414_KSUD_ROOT ==== */
 /*
- * Called from the sys_execve kprobe pre_handler.  If the manager execs its
- * bundled ksud, queue a task_work that turns the *new* program into root.
+ * Called from the sys_execve kprobe pre_handler.  If a process of the manager
+ * package execs something, queue a task_work that turns the *new* program into
+ * root, and make sure SELinux rules are actually in the loaded policy.
  */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) && !defined(TWA_RESUME)
 #define TWA_RESUME true
@@ -71,9 +82,10 @@ static void ksu_root_tw_func(struct callback_head *cb)
 		memset(&cred->cap_ambient, 0xff, sizeof(cred->cap_ambient));
 		memset(&cred->cap_bset, 0xff, sizeof(cred->cap_bset));
 		commit_creds(cred);
-		pr_emerg("ksu: ksud rooted pid=%d\\n", current->pid);
+		pr_emerg("ksu: manager child rooted pid=%d comm=%s\\n",
+			 current->pid, current->comm);
 	} else {
-		pr_err("ksu: ksud root prepare_creds failed\\n");
+		pr_err("ksu: root prepare_creds failed\\n");
 	}
 
 	kfree(container_of(cb, struct ksu_root_tw, cb));
@@ -91,7 +103,31 @@ static void ksu_queue_ksud_root(void)
 		kfree(tw);
 		return;
 	}
-	pr_emerg("ksu: ksud root scheduled pid=%d\\n", current->pid);
+	pr_emerg("ksu: manager child root scheduled pid=%d comm=%s\\n",
+		 current->pid, current->comm);
+}
+
+/*
+ * apply_kernelsu_rules() takes policy_mutex and allocates, so it can only run
+ * in process context.  Do it once, from a workqueue, the first time a manager
+ * process execs - SELinux policy is guaranteed to be loaded by then.
+ */
+static void ksu_late_sel_work_fn(struct work_struct *w)
+{
+	apply_kernelsu_rules();
+	cache_sid();
+	setup_ksu_cred();
+	setenforce(false);
+	pr_emerg("ksu: late selinux applied, enforce=%d\\n", (int)getenforce());
+}
+
+static DECLARE_WORK(ksu_late_sel_work, ksu_late_sel_work_fn);
+static atomic_t ksu_late_sel_state = ATOMIC_INIT(0);
+
+static void ksu_schedule_late_selinux(void)
+{
+	if (atomic_cmpxchg(&ksu_late_sel_state, 0, 1) == 0)
+		schedule_work(&ksu_late_sel_work);
 }
 /* ==== end KSU_414_KSUD_ROOT ==== */
 
@@ -106,8 +142,8 @@ OLD_PRE = '''static int ksu_su_kp_pre(struct kprobe *p, struct pt_regs *regs)
 NEW_PRE = '''static int ksu_su_kp_pre(struct kprobe *p, struct pt_regs *regs)
 {
 	const char __user *fn = (const char __user *)regs->regs[0];
-	char path[64];
-	const char *base;
+	char path[160];
+	int uid;
 
 	if (!fn)
 		return 0;
@@ -116,14 +152,25 @@ NEW_PRE = '''static int ksu_su_kp_pre(struct kprobe *p, struct pt_regs *regs)
 		return 0;
 	path[sizeof(path) - 1] = '\\0';
 
-	base = strrchr(path, '/');
-	base = base ? base + 1 : path;
+	uid = (int)(current_uid().val % 100000);
 
-	/* Manager execs its bundled ksud: root it after the exec completes and
-	 * let the kernel exec it normally. */
-	if (current_uid().val % 100000 == 10220 && !strcmp(base, "ksud")) {
-		ksu_queue_ksud_root();
-		return 0;
+	if (uid == 10220) {
+		static atomic_t dbg = ATOMIC_INIT(0);
+
+		if (atomic_read(&dbg) < 8 && atomic_inc_return(&dbg) <= 8)
+			pr_emerg("KSUEXEC| pid=%d comm=%s path=%s\\n",
+				 current->pid, current->comm, path);
+
+		ksu_schedule_late_selinux();
+		if (getenforce())
+			setenforce(false);
+
+		/* The manager's bundled daemon is a randomly renamed binary, so
+		 * match the package directory, not the file name. */
+		if (strstr(path, "/com.sukisu.nova/")) {
+			ksu_queue_ksud_root();
+			return 0;
+		}
 	}
 
 	/* su compatibility: exact /system/bin/su only.  sucompat performs the
@@ -155,6 +202,7 @@ PERMISSIVE = '''    if (getenforce()) {
         pr_emerg("ksu: selinux enforcing -> permissive for ksud bootstrap\\n");
         setenforce(false);
     }
+    schedule_work(&ksu_late_sel_work);
 '''
 
 
@@ -200,7 +248,7 @@ def main():
     s = s[:j] + PERMISSIVE + s[j:]
 
     open(p, "w", encoding="utf-8").write(s)
-    print("ksud_integration.c: ksud root escape + permissive patched")
+    print("ksud_integration.c: manager-child root + late selinux patched")
 
 
 if __name__ == "__main__":
