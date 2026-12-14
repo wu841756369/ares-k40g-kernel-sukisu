@@ -450,7 +450,6 @@ jobs:
           cd $GITHUB_WORKSPACE/device_kernel
           python3 $GITHUB_WORKSPACE/Pack/nova_compat.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/nova_414_arm64calls.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_414_symbols.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_stage.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_bootstrap.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_diag.py drivers/kernelsu
@@ -469,9 +468,9 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_seccomp_rp.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_execve_probe.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_execve_kprobe.py drivers/kernelsu
-          grep -q "KSU_414_SYMBOLS" drivers/kernelsu/include/arch.h || { echo "FATAL: 4.14 symbol patch missing"; exit 1; }
           grep -q "KSU_414_SECCOMP_OFF_UID" drivers/kernelsu/hook/setuid_hook.c || { echo "FATAL: seccomp-off patch missing"; exit 1; }
           grep -n "REBOOT_SYMBOL\|SYS_EXECVE_SYMBOL" drivers/kernelsu/include/arch.h | head -6
+          grep -n "seccomp.mode == SECCOMP_MODE_FILTER" drivers/kernelsu/hook/setuid_hook.c | head -3
           grep -n "ksu_schedule_fd_install\|ksu_crown_by_comm\|ksu_seccomp_disable_current" drivers/kernelsu/supercall/supercall.c drivers/kernelsu/runtime/ksud_integration.c drivers/kernelsu/hook/setuid_hook.c | head -8
           grep -n "KSU_414_MANAGER_BOOTSTRAP\|ksu_try_bootstrap_manager\|ksu_sys_setresuid_414" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -8
           grep -n "ksu_diag_start\|KSU_414_DIAG" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -6
