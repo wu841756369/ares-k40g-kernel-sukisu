@@ -121,11 +121,11 @@ INSTALL = '''    ksu_syscall_table_hook(__NR_execve, (syscall_fn_t)ksu_sys_execv
                            (syscall_fn_t *)&ksu_orig_execveat_placeholder);
     pr_info("ksu su: execve/execveat native hooks installed\\n");
 
-    /* builtin mode never runs apply_kernelsu_rules(): without u:r:ksu:s0
-     * escape_to_root() cannot switch domain and su silently fails. */
-    apply_kernelsu_rules();
-    cache_sid();
-    setup_ksu_cred();
+    /* apply_kernelsu_rules() is deliberately NOT called here: on this 4.14
+     * tree Nova's policydb surgery faults (add_type/ksu_type, do_mem_abort in
+     * a workqueue) because the 4.14 sepolicy struct layout differs.  SELinux is
+     * switched permissive in userspace context instead; under permissive a
+     * uid-0 process reaches /data/adb regardless of its domain. */
     pr_info("ksu su: selinux rules applied\\n");
 '''
 
