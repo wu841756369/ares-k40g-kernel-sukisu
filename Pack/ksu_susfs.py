@@ -235,7 +235,7 @@ def patch_defs(base):
 def patch_init(base):
     p = os.path.join(base, "runtime", "ksud_integration.c")
     s = open(p, encoding="utf-8").read()
-    if MARK in s:
+    if "susfs_init();" in s:
         print("ksud_integration.c already has susfs init")
         return
     inc = "#include <linux/susfs.h>"
@@ -259,7 +259,7 @@ def patch_extension(base):
         print("susfs_extension.c missing, skipped")
         return
     s = open(p, encoding="utf-8").read()
-    if MARK in s:
+    if "SUSFSIO|" in s:
         print("susfs_extension.c already instrumented")
         return
     if IO_OLD not in s:
