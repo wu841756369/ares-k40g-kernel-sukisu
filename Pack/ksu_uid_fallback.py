@@ -33,6 +33,8 @@ FALLBACK = '''/* ==== KSU_414_UID_FALLBACK ==== */
  */
 #define KSU_MANAGER_UID_FALLBACK __UID__
 
+extern int ksu_sec_krp_ok(void);
+
 static bool ksu_crown_by_uid(void)
 {
 	if (ksu_is_manager_appid_valid())
