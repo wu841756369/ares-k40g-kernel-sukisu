@@ -473,6 +473,9 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_susfs.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_fix50.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_fix51.py drivers/kernelsu
+          python3 $GITHUB_WORKSPACE/Pack/ksu_fix52.py drivers/kernelsu
+          grep -q "KSU_SUSFS_ABI52" drivers/kernelsu/supercall/supercall.c || { echo "FATAL: fix52 reboot branch missing"; exit 1; }
+          grep -q "KSU_SUSFS_ABI52" drivers/kernelsu/extension/susfs_extension.c || { echo "FATAL: fix52 dispatcher missing"; exit 1; }
           grep -q "KSU_414_FIX50" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix50 missing"; exit 1; }
           grep -q "KSU_414_FIX51" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix51 missing"; exit 1; }
           grep -q "ksu_queue_ksud_root();" drivers/kernelsu/runtime/ksud_integration.c && { echo "FATAL: ksud rooting still active"; exit 1; } || true
