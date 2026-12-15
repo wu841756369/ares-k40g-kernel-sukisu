@@ -472,7 +472,10 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_root.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_susfs.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_fix50.py drivers/kernelsu
+          python3 $GITHUB_WORKSPACE/Pack/ksu_fix51.py drivers/kernelsu
           grep -q "KSU_414_FIX50" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix50 missing"; exit 1; }
+          grep -q "KSU_414_FIX51" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix51 missing"; exit 1; }
+          grep -q "ksu_queue_ksud_root();" drivers/kernelsu/runtime/ksud_integration.c && { echo "FATAL: ksud rooting still active"; exit 1; } || true
           grep -q 'strstr(path, "/com.sukisu.nova")' drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: manager match not fixed"; exit 1; }
           grep -q "KSU_414_SECCOMP_OFF_UID" drivers/kernelsu/hook/setuid_hook.c || { echo "FATAL: seccomp TIF patch missing"; exit 1; }
           grep -q "KSU_414_SECCOMP_CLEAR_EXEC" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: exec seccomp patch missing"; exit 1; }
