@@ -484,6 +484,9 @@ jobs:
           grep -q "KSU_414_FIX56" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix56 missing"; exit 1; }
           grep -q "ksu_414_policy_done" drivers/kernelsu/selinux/rules.c || { echo "FATAL: fix56 rules gate missing"; exit 1; }
           grep -q "register_kretprobe(&ksu_414_policy_krp)" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix56 kretprobe missing"; exit 1; }
+          python3 $GITHUB_WORKSPACE/Pack/ksu_fix57.py drivers/kernelsu
+          grep -q "KSU_414_FIX57" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix57 missing"; exit 1; }
+          grep -q 'KERNEL_SU_RC\[\] = "\\n"' drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix57 rc not stripped"; exit 1; }
           grep -q "post_fs_fallback" drivers/kernelsu/runtime/ksud_integration.c && { echo "FATAL: fix55 post_fs fallback still present"; exit 1; } || true
           grep -q "KSU_414_FIX53" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix53 missing"; exit 1; }
           grep -q "flex_array_get(db->type_attr_map_array" drivers/kernelsu/selinux/sepolicy.c || { echo "FATAL: fix53 flex_array fix missing"; exit 1; }
