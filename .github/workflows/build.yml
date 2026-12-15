@@ -474,6 +474,9 @@ jobs:
           python3 $GITHUB_WORKSPACE/Pack/ksu_fix50.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_fix51.py drivers/kernelsu
           python3 $GITHUB_WORKSPACE/Pack/ksu_fix52.py drivers/kernelsu
+          python3 $GITHUB_WORKSPACE/Pack/ksu_fix53.py drivers/kernelsu
+          grep -q "KSU_414_FIX53" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix53 missing"; exit 1; }
+          grep -q "flex_array_get(db->type_attr_map_array" drivers/kernelsu/selinux/sepolicy.c || { echo "FATAL: fix53 flex_array fix missing"; exit 1; }
           grep -q "KSU_SUSFS_ABI52" drivers/kernelsu/supercall/supercall.c || { echo "FATAL: fix52 reboot branch missing"; exit 1; }
           grep -q "KSU_SUSFS_ABI52" drivers/kernelsu/extension/susfs_extension.c || { echo "FATAL: fix52 dispatcher missing"; exit 1; }
           grep -q "KSU_414_FIX50" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix50 missing"; exit 1; }
