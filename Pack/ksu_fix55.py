@@ -90,6 +90,7 @@ def patch_integration(base):
         'int ksu_dbg_second_stage;\n'
         'int ksu_dbg_zygote;\n'
         'int ksu_dbg_exec_hits;\n'
+        'int ksu_dbg_rules_ready;\n'
         'extern bool ksu_4_14_policy_loaded(void);\n'
         'extern void ksu_414_apply_rules_guarded(void);\n'
         'extern u32 ksu_4_14_get_ksu_sid(void);\n',
@@ -149,7 +150,7 @@ def patch_integration(base):
         "\tn = scnprintf(buf, sizeof(buf),\n"
         "\t\t      \"round=%d enforce=%d appid=%d allow=%u rules=%d ss=%d zyg=%d ex=%d ksid=%u\\n\",\n"
         "\t\t      round, (int)getenforce(), (int)ksu_get_manager_appid(),\n"
-        "\t\t      (unsigned)allow_total, (int)atomic_read(&ksu_rules_ready),\n"
+        "\t\t      (unsigned)allow_total, ksu_dbg_rules_ready,\n"
         "\t\t      ksu_dbg_second_stage, ksu_dbg_zygote, ksu_dbg_exec_hits,\n"
         "\t\t      (unsigned)ksu_4_14_get_ksu_sid());\n"
     )
@@ -163,6 +164,7 @@ def patch_integration(base):
     )
     new_once_tail = (
         "\tatomic_set(&ksu_rules_ready, 2);\n"
+        "\tksu_dbg_rules_ready = 2;\n"
         "\tpr_emerg(\"ksu: sepolicy rules done enforce=%d\\n\", (int)getenforce());\n"
         "}\n"
         "\n"
