@@ -276,21 +276,19 @@ jobs:
             echo "CONFIG_KALLSYMS_ALL=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
           fi
           if [[ "${{ env.SUSFS_ENABLE }}" == "true" ]]; then
+            sed -i 's/^# CONFIG_KALLSYMS_ALL is not set/CONFIG_KALLSYMS_ALL=y/' ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
-            echo "CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
+            echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
-            echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
-            echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
-            echo "# CONFIG_KSU_SUSFS_SUS_OVERLAYFS is not set" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
-            echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
-            echo "CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
             echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
+            echo "CONFIG_KSU_SUSFS_SUS_MAP=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
+            echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
           fi
           if [[ "${{ env.LXC_ENABLE }}" == "true" ]]; then
            echo "CONFIG_VIRTUALIZATION=y" >> ./arch/$ARCH/configs/${{ env.DEFCONFIG_NAME }}
@@ -315,10 +313,6 @@ jobs:
       - name: Set Pack Method and KernelSU and SUSFS
         shell: bash
         run: |
-          # Variable
-          SUSFS_SOURCE=https://gitlab.com/simonpunk/susfs4ksu.git
-          SUSFS_BRANCH=kernel-${{ env.KERNEL_VERSION }}
-
           # Set ${{ env.PACK_METHOD }} and KernelSU
           if [[ ${{ env.PACK_METHOD }} == "Anykernel3" ]]; then
             cd $GITHUB_WORKSPACE/device_kernel
@@ -398,25 +392,6 @@ jobs:
             fi
           fi
 
-          # Set SUSFS
-          if [[ "${{ env.SUSFS_ENABLE }}" == true ]]; then
-            if [[ "${{ env.SUSFS_FIXED }}" == true ]]; then
-              if [ -z "${{ env.PATCHES_SOURCE }}" ] || [ -z "${{ env.PATCHES_BRANCH }}" ]; then
-                echo "Please input vaild source and branch!"
-                false
-              elif [[ "${{ env.PATCHES_SOURCE }}" == *".git" ]]; then
-                echo "Please do not set a full URL in PATCH_SOURCE!"
-                false
-              else
-                git clone https://github.com/${{ env.PATCHES_SOURCE }}.git -b ${{ env.PATCHES_BRANCH }} NonGKI_Kernel_Patches --depth=1 # It's not necessary.
-              fi
-            fi
-            git clone $SUSFS_SOURCE -b $SUSFS_BRANCH susfs4ksu --depth=1
-            cp susfs4ksu/kernel_patches/fs/* fs/
-            cp susfs4ksu/kernel_patches/include/linux/* include/linux/
-          else
-            echo "Disabled SUSFS !"
-          fi
 
       - name: Enable KPM and set_memory backport for 4.14
         if: env.KPM_ENABLE == 'true'
@@ -433,82 +408,42 @@ jobs:
           fi
           find . -name "*.rej" -maxdepth 3 | head -20
 
-      - name: 4.14 kernel hooks (path_umount) and config
+      - name: SUSFS v2.4.0 patch + 4.14 repair
+        if: env.SUSFS_ENABLE == 'true'
         shell: bash
         run: |
           cd $GITHUB_WORKSPACE/device_kernel
-          python3 $GITHUB_WORKSPACE/Pack/apply_414_hooks.py .
+          PACK=$GITHUB_WORKSPACE/Pack
+          patch -p1 -F3 --no-backup-if-mismatch < $PACK/susfs_v24/susfs_patch_to_4.14.patch || true
+          python3 $PACK/susfs_v24_repair.py .
+          echo "--- remaining rejects after repair ---"
+          find . -name "*.rej" | head -10
+          python3 $PACK/apply_414_hooks.py .
           grep -q "KSU_414_PATH_UMOUNT" fs/namespace.c && echo "path_umount shim ok"
-          for c in CONFIG_KPROBES CONFIG_KPROBE_EVENTS CONFIG_HAVE_KPROBES CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_EXT4_FS; do
+          for c in CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_EXT4_FS; do
             grep -q "^$c=y" ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }} || echo "$c=y" >> ./arch/arm64/configs/${{ env.DEFCONFIG_NAME }}
           done
-          echo "hook step done"
 
-      - name: Nova 4.14 source compat
+      - name: SUSFS v2.4.0 inline hooks
+        if: env.SUSFS_ENABLE == 'true'
         shell: bash
         run: |
           cd $GITHUB_WORKSPACE/device_kernel
-          python3 $GITHUB_WORKSPACE/Pack/nova_compat.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/nova_414_arm64calls.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_stage.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_bootstrap.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_diag.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_fd.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_manager_hard.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_cmdline.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_crown2.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_crown3.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_su_414.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_fd2.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_fd3.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_diag2.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_uid_fallback.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_seccomp_off_uid.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fd_log.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_execve_probe.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_execve_kprobe.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_seccomp_clear_exec.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_reboot_kp_regs.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_ksud_root.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_susfs.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix50.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix51.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix52.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix53.py drivers/kernelsu
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix54.py drivers/kernelsu
-          grep -q "KSU_414_HIDE" drivers/kernelsu/feature/selinux_hide.c || { echo "FATAL: fix54 selinux_hide missing"; exit 1; }
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix55.py drivers/kernelsu
-          grep -q "KSU_414_FIX55" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix55 missing"; exit 1; }
-          grep -q "ksu_4_14_policy_loaded" drivers/kernelsu/selinux/rules.c || { echo "FATAL: fix55 rules helper missing"; exit 1; }
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix56.py drivers/kernelsu
-          grep -q "KSU_414_FIX56" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix56 missing"; exit 1; }
-          grep -q "ksu_414_policy_done" drivers/kernelsu/selinux/rules.c || { echo "FATAL: fix56 rules gate missing"; exit 1; }
-          grep -q "register_kretprobe(&ksu_414_policy_krp)" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix56 kretprobe missing"; exit 1; }
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix57.py drivers/kernelsu
-          grep -q "KSU_414_FIX57" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix57 missing"; exit 1; }
-          grep -q 'KERNEL_SU_RC\[\] = "\\n"' drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix57 rc not stripped"; exit 1; }
-          python3 $GITHUB_WORKSPACE/Pack/ksu_fix58.py drivers/kernelsu
-          grep -q "KSU_414_FIX58" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix58 missing"; exit 1; }
-          grep -q 'post-fs-data' drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix58 rc not restored"; exit 1; }
-          grep -q "post_fs_fallback" drivers/kernelsu/runtime/ksud_integration.c && { echo "FATAL: fix55 post_fs fallback still present"; exit 1; } || true
-          grep -q "KSU_414_FIX53" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix53 missing"; exit 1; }
-          grep -q "flex_array_get(db->type_attr_map_array" drivers/kernelsu/selinux/sepolicy.c || { echo "FATAL: fix53 flex_array fix missing"; exit 1; }
-          grep -q "KSU_SUSFS_ABI52" drivers/kernelsu/supercall/supercall.c || { echo "FATAL: fix52 reboot branch missing"; exit 1; }
-          grep -q "KSU_SUSFS_ABI52" drivers/kernelsu/extension/susfs_extension.c || { echo "FATAL: fix52 dispatcher missing"; exit 1; }
-          grep -q "KSU_414_FIX50" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix50 missing"; exit 1; }
-          grep -q "KSU_414_FIX51" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: fix51 missing"; exit 1; }
-          grep -q "ksu_queue_ksud_root();" drivers/kernelsu/runtime/ksud_integration.c && { echo "FATAL: ksud rooting still active"; exit 1; } || true
-          grep -q 'strstr(path, "/com.sukisu.nova")' drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: manager match not fixed"; exit 1; }
-          grep -q "KSU_414_SECCOMP_OFF_UID" drivers/kernelsu/hook/setuid_hook.c || { echo "FATAL: seccomp TIF patch missing"; exit 1; }
-          grep -q "KSU_414_SECCOMP_CLEAR_EXEC" drivers/kernelsu/runtime/ksud_integration.c || { echo "FATAL: exec seccomp patch missing"; exit 1; }
-          grep -q "SECCOMP_MODE_DISABLED" drivers/kernelsu/hook/setuid_hook.c && echo "WARN: DISABLED still referenced" || true
-          grep -n "test_tsk_thread_flag\|clear_tsk_thread_flag" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -6
-          grep -n "ksu_schedule_fd_install\|ksu_crown_by_comm\|ksu_seccomp_disable_current" drivers/kernelsu/supercall/supercall.c drivers/kernelsu/runtime/ksud_integration.c drivers/kernelsu/hook/setuid_hook.c | head -8
-          grep -n "KSU_414_MANAGER_BOOTSTRAP\|ksu_try_bootstrap_manager\|ksu_sys_setresuid_414" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -8
-          grep -n "ksu_diag_start\|KSU_414_DIAG" drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -6
-          grep -n "ksu_call_orig_syscall\|ksu_dispatcher_entry\|_414(" drivers/kernelsu/hook/arm64/syscall_hook.c drivers/kernelsu/runtime/ksud_integration.c | head -12
-          grep -n "syscall_fn_t" drivers/kernelsu/hook/syscall_hook.h | head -3
-          grep -n "MODULE_IMPORT_NS" drivers/kernelsu/core/init.c || true
+          bash $GITHUB_WORKSPACE/Pack/susfs_v24/susfs_inline_hook_patches.sh
+          for f in "fs/exec.c:ksu_handle_execveat" "fs/open.c:ksu_handle_faccessat" "fs/stat.c:ksu_handle_stat" "fs/stat.c:ksu_handle_vfs_fstat" "fs/read_write.c:ksu_handle_sys_read" "drivers/input/input.c:ksu_handle_input_handle_event" "kernel/reboot.c:ksu_handle_sys_reboot" "kernel/sys.c:ksu_handle_setresuid" "security/selinux/hooks.c:ksu_sid"; do
+            file=${f%%:*}; sym=${f##*:}
+            grep -q "$sym" "$file" || { echo "FATAL: inline hook missing: $file $sym"; exit 1; }
+          done
+          grep -q "ksu_is_inode_sus_path" fs/namei.c || { echo "FATAL: susfs namei hook missing"; exit 1; }
+          grep -q "susfs_is_inode_sus_kstat" fs/stat.c || { echo "FATAL: susfs kstat hook missing"; exit 1; }
+          echo "SUSFS v2.4.0 inline hooks ok"
+
+      - name: SUSFS 4.14 compile guards
+        if: env.SUSFS_ENABLE == 'true'
+        shell: bash
+        run: |
+          cd $GITHUB_WORKSPACE/device_kernel
+          python3 $GITHUB_WORKSPACE/Pack/susfs_v24_guards.py .
 
       - name: Patch Kernel for no-kprobe
         if: env.HOOK_METHOD != 'skip'
@@ -641,50 +576,6 @@ jobs:
           fi
 
           echo "LXC_ENABLE=lxc" >> $GITHUB_ENV
-
-      - name: Patch Kernel of SUSFS
-        if: env.SUSFS_ENABLE == 'true'
-        shell: bash
-        run: |
-          cd $GITHUB_WORKSPACE/device_kernel/
-          cp susfs4ksu/kernel_patches/50_add_susfs_in_kernel-$KERNEL_VERSION.patch ./
-
-          patch -p1 < 50_add_susfs_in_kernel-${{ env.KERNEL_VERSION }}.patch || true
-
-          if [[ "${{ env.KERNELSU_NAME }}"  == "KernelSU-Next" ]]; then
-            if [[ "${{ env.KERNELSU_SOURCE }}" =~ ".sh" && "${{ env.KERNELSU_BRANCH }}" =~ "susfs" ]]; then
-                echo "KernelSU-Next SuSFS Branch detected!"
-            elif [[ "${{ env.KERNELSU_SOURCE }}" =~ ".sh" ]]; then
-                git clone ${{ env.KERNELSU_SOURCE }} -b ${{ env.KERNELSU_BRANCH }}-susfs susfs_fixed
-                rsync -av --exclude='.git' susfs_fixed/kernel/ KernelSU-Next/kernel/
-            fi
-          elif [[ "${{ env.KERNELSU_SUS_PATCH }}" == "true" ]]; then
-            cp susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ./${{ env.KERNELSU_NAME }}
-            cd ${{ env.KERNELSU_NAME }}
-            patch -p1 < 10_enable_susfs_for_ksu.patch || true
-          fi
-
-      - name: Apply SUSFS 4.14 conflict fixup
-        if: env.SUSFS_ENABLE == 'true'
-        shell: bash
-        run: |
-          cd $GITHUB_WORKSPACE/device_kernel
-          cp /tmp/Patches/ares/susfs_50_fix_4.14.patch ./
-          patch -p1 --forward < susfs_50_fix_4.14.patch || true
-          echo "--- remaining rejects after fixup ---"
-          find . -name "*.rej" | head -20
-          echo "--- fdinfo.c 90..175 ---"
-          sed -n '90,175p' fs/notify/fdinfo.c
-          echo "--- reject files ---"
-          for f in $(find . -name "*.rej" | head -5); do echo "== $f"; cat "$f"; done
-
-      - name: Repair SUSFS 4.14 patch fallout
-        if: env.SUSFS_ENABLE == 'true'
-        shell: bash
-        run: |
-          cd $GITHUB_WORKSPACE/device_kernel
-          python3 $GITHUB_WORKSPACE/Pack/susfs_repair.py .
-          grep -n "u32 mask" fs/notify/fdinfo.c | head -4
 
       - name: Patch Kernel of Re:Kernel
         if: env.REKERNEL_ENABLE == 'true'
