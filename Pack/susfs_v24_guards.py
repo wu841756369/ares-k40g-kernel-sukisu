@@ -33,6 +33,16 @@ def main():
             wr(p, s.replace(old, new, 1))
             print("read_write.c: ksu_handle_sys_read prototype -> void")
 
+    # fdinfo.c: 4.14 has no inotify_mark_user_mask(); the local function uses
+    # (mark->mask & IN_ALL_EVENTS) directly.
+    p = os.path.join(base, "fs/notify/fdinfo.c")
+    if os.path.exists(p):
+        s = rd(p)
+        if "inotify_mark_user_mask(mark)" in s:
+            s = s.replace("inotify_mark_user_mask(mark)", "(mark->mask & IN_ALL_EVENTS)")
+            wr(p, s)
+            print("fdinfo.c: inotify_mark_user_mask -> (mark->mask & IN_ALL_EVENTS)")
+
     # Sanity: the four inline-hook anchors must exist.
     checks = [
         ("fs/exec.c", "ksu_handle_execveat_sucompat"),
