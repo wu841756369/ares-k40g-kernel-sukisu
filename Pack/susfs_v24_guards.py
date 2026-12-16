@@ -45,32 +45,35 @@ def main():
 
     # task_mmu.c: the patch's show_smap SUS_MAP hunk fuzz-applies into the
     # void helper smap_gather_stats() on this vendor tree.  Fix the return
-    # type there and move the early-out into show_smap() itself.
+    # type there and add the early-out to show_smap() itself.
     p = os.path.join(base, "fs/proc/task_mmu.c")
     if os.path.exists(p):
         s = rd(p)
+        changed = False
         wrong = ("#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
                  "\tif (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n"
                  "\t\treturn 0;\n"
                  "#endif\n")
-        fixed = wrong.replace("return 0;", "return;")
-        if wrong in s:
-            s = s.replace(wrong, fixed, 1)
+        void_ret = wrong.replace("return 0;", "return;")
+        # only the one inside smap_gather_stats() sits right before smaps_walk.private
+        wrong_fn = wrong + "\n\tsmaps_walk.private = mss;"
+        if wrong_fn in s:
+            s = s.replace(wrong_fn, void_ret + "\n\tsmaps_walk.private = mss;", 1)
+            changed = True
             print("task_mmu.c: smap_gather_stats SUS_MAP early return -> void")
         anchor = ("static int show_smap(struct seq_file *m, void *v)\n"
                   "{\n"
                   "\tstruct vm_area_struct *vma = v;\n"
                   "\tstruct mem_size_stats mss;\n")
-        chk = ("#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
-               "\tif (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n"
-               "\t\treturn 0;\n"
-               "#endif\n")
         idx = s.find(anchor)
-        if idx >= 0 and chk not in s:
+        if idx >= 0:
             pos = idx + len(anchor)
-            s = s[:pos] + chk + s[pos:]
-            print("task_mmu.c: show_smap SUS_MAP early-out inserted")
-        if wrong not in s:
+            tail = s[pos:pos + 200]
+            if "SUSFS_IS_INODE_SUS_MAP" not in tail:
+                s = s[:pos] + "\n" + wrong + s[pos:]
+                changed = True
+                print("task_mmu.c: show_smap SUS_MAP early-out inserted")
+        if changed:
             wr(p, s)
 
     # Sanity: the four inline-hook anchors must exist.
