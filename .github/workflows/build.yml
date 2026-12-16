@@ -414,7 +414,7 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/device_kernel
           PACK=$GITHUB_WORKSPACE/Pack
-          patch -p1 -F3 --no-backup-if-mismatch < $PACK/susfs_v24/susfs_patch_to_4.14.patch || true
+          patch -p1 --no-backup-if-mismatch < $PACK/susfs_v24/susfs_patch_to_4.14.patch || true
           python3 $PACK/susfs_v24_repair.py .
           echo "--- remaining rejects after repair ---"
           find . -name "*.rej" | head -10
@@ -434,7 +434,7 @@ jobs:
             file=${f%%:*}; sym=${f##*:}
             grep -q "$sym" "$file" || { echo "FATAL: inline hook missing: $file $sym"; exit 1; }
           done
-          grep -q "ksu_is_inode_sus_path" fs/namei.c || { echo "FATAL: susfs namei hook missing"; exit 1; }
+          grep -q "susfs_is_inode_sus_path" fs/namei.c || { echo "FATAL: susfs namei hook missing"; exit 1; }
           grep -q "susfs_is_inode_sus_kstat" fs/stat.c || { echo "FATAL: susfs kstat hook missing"; exit 1; }
           echo "SUSFS v2.4.0 inline hooks ok"
 
