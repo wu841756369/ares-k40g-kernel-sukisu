@@ -35,7 +35,7 @@ FDINFO_BLOCK = '''#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 \t\t\t\tsusfs_sus_kstat_spoof_inotify_fdinfo(&ino, &dev);
 \t\t\t\tseq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
 \t\t\t\t\t\tinode_mark->wd, ino, dev,
-\t\t\t\t\t\tinotify_mark_user_mask(mark));
+\t\t\t\t\t\tmask);
 \t\t\t\tshow_mark_fhandle(m, inode);
 \t\t\t\tseq_putc(m, '\\n');
 \t\t\t\tiput(inode);
@@ -65,7 +65,7 @@ FDINFO_BLOCK = '''#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 \t\t\t\t}
 \t\t\t\tseq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
 \t\t\t\t\t\tinode_mark->wd, d_backing_inode(path.dentry)->i_ino, d_backing_inode(path.dentry)->i_sb->s_dev,
-\t\t\t\t\t\tinotify_mark_user_mask(mark));
+\t\t\t\t\t\tmask);
 \t\t\t\tshow_mark_fhandle(m, d_backing_inode(path.dentry));
 \t\t\t\tseq_putc(m, '\\n');
 \t\t\t\tpath_put(&path);
