@@ -76,6 +76,37 @@ def main():
         if changed:
             wr(p, s)
 
+    # security/selinux/hooks.c: builtin-new with CONFIG_KSU_LSM_SECURITY_HOOKS
+    # (default y) intercepts setprocattr via its LSM hook list and does NOT
+    # compile hook/lsm_hooks_manual.c, so ksu_hide_setprocattr() is undefined.
+    # Drop the inline-script Part II call; Part I (su transition SID check)
+    # stays.
+    p = os.path.join(base, "security/selinux/hooks.c")
+    if os.path.exists(p):
+        s = rd(p)
+        changed = False
+        decl = ("#ifdef CONFIG_KSU\n"
+                "extern int ksu_hide_setprocattr(const char *name, void *value, size_t size);\n"
+                "#endif\n")
+        call = ("#ifdef CONFIG_KSU\n"
+                "\tksu_hide_setprocattr(name, value, size);\n"
+                "#endif\n")
+        if decl in s:
+            s = s.replace(decl, "", 1)
+            changed = True
+            print("selinux/hooks.c: dropped ksu_hide_setprocattr extern")
+        if "ksu_hide_setprocattr(" in s:
+            # remove the single call plus wrapping ifdef if present
+            c2 = ("#ifdef CONFIG_KSU\n\tksu_hide_setprocattr(name, value, size);\n#endif\n")
+            if c2 in s:
+                s = s.replace(c2, "", 1)
+            else:
+                s = s.replace("\tksu_hide_setprocattr(name, value, size);\n", "", 1)
+            changed = True
+            print("selinux/hooks.c: dropped ksu_hide_setprocattr call (LSM-list mode)")
+        if changed:
+            wr(p, s)
+
     # Sanity: the four inline-hook anchors must exist.
     checks = [
         ("fs/exec.c", "ksu_handle_execveat_sucompat"),
