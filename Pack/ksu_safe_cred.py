@@ -63,8 +63,11 @@ static void ares_safe_cred_fn(struct work_struct *w)
 	if (atomic_read(&ares_safe_cred_done))
 		return;
 
-	/* Wait until the real sepolicy has been loaded by init. */
-	if (!READ_ONCE(selinux_state.initialized) || selinux_state.ss == NULL) {
+	/* Wait until the real sepolicy has been loaded by init.
+	 * Use the existing wrapper: ksud_integration.c has no visibility of
+	 * selinux_state, but ksu_4_14_policy_loaded() is already declared here.
+	 */
+	if (!ksu_4_14_policy_loaded()) {
 		if (++ares_safe_cred_round < 600)
 			schedule_delayed_work(dw, HZ / 10);
 		return;
