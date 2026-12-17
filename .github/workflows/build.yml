@@ -351,7 +351,18 @@ jobs:
                 echo "KernelSU Settings done."
             fi
           elif [[ ${{ env.KERNELSU_METHOD }} == "only" ]];then
-            if [[ "${{ env.KERNELSU_SOURCE }}" != *".git" ]]; then
+            if [[ -f "$GITHUB_WORKSPACE/Pack/sukisu_builtin_57f6030.tar.gz" ]]; then
+                rm -rf *KernelSU* && rm -rf drivers/kernelsu ${{ env.KERNELSU_NAME }}
+                mkdir -p ${{ env.KERNELSU_NAME }}
+                tar -xzf "$GITHUB_WORKSPACE/Pack/sukisu_builtin_57f6030.tar.gz" -C ${{ env.KERNELSU_NAME }}
+                test -f ${{ env.KERNELSU_NAME }}/kernel/Kbuild
+                ln -sf ../${{ env.KERNELSU_NAME }}/kernel drivers/kernelsu
+                grep -q "kernelsu" drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> drivers/Makefile
+                grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
+                tail -n 3 drivers/Makefile
+                grep -n "kernelsu" drivers/Kconfig
+                echo "KernelSU tarball (Forgejo builtin@57f6030) done."
+            elif [[ "${{ env.KERNELSU_SOURCE }}" != *".git" ]]; then
                 echo "You need to provide a link ending with .git, not one ending with .sh or any other extension !"
                 false
             else
@@ -368,7 +379,11 @@ jobs:
             false
           fi
           echo "KERNELSU_METHOD=${{ env.KERNELSU_METHOD }}" >> $GITHUB_ENV
-          KSU_VERSION=$(cd ${{ env.KERNELSU_NAME }} && expr $(/usr/bin/git rev-list --count HEAD) + 10200)
+          if [ -d "${{ env.KERNELSU_NAME }}/.git" ]; then
+            KSU_VERSION=$(cd ${{ env.KERNELSU_NAME }} && expr $(/usr/bin/git rev-list --count HEAD) + 10200)
+          else
+            KSU_VERSION=35114
+          fi
           echo "UPLOADNAME=-${{ env.KERNELSU_NAME }}_$KSU_VERSION" >> $GITHUB_ENV
 
           # KPM Checker
